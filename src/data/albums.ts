@@ -1,5 +1,3 @@
-import type { RecordCategory } from './records';
-
 export type SheetId = 'covers' | 'spines' | 'fix' | 'fix2';
 
 export const SHEETS: Record<SheetId, [url: string, W: number, H: number]> = {
@@ -54,12 +52,28 @@ export const CROP: Record<string, CropBox> = {
   'cover-door': ['covers', 1331, 1579, 344, 677],
 };
 
+export const BOOK_SPRITE_IDS = [
+  'noon',
+  'observer',
+  'river',
+  'valley',
+  'birds',
+  'storm',
+  'green',
+  'bluehour',
+  'summer',
+  'tide',
+  'war',
+  'door',
+] as const;
+
 export function getCropStyle(key: string): {
   backgroundImage: string;
   backgroundSize: string;
   backgroundPosition: string;
 } {
-  const [sheetId, x, y, w, h] = CROP[key];
+  const box = CROP[key] ?? CROP['cover-noon'];
+  const [sheetId, x, y, w, h] = box;
   const [url, W, H] = SHEETS[sheetId];
   return {
     backgroundImage: `url("${url}")`,
@@ -68,122 +82,32 @@ export function getCropStyle(key: string): {
   };
 }
 
-export type ShelfTabId = 'ALL' | 'LOVER' | 'SECOND' | 'BHAJAN' | 'POP';
-
-export const SHELF_TABS: Array<{ id: ShelfTabId; label: string }> = [
-  { id: 'ALL', label: 'All / すべて' },
-  { id: 'LOVER', label: 'Lover' },
-  { id: 'SECOND', label: 'Second' },
-  { id: 'BHAJAN', label: 'Bhajan' },
-  { id: 'POP', label: 'Pop' },
-];
-
 export interface AlbumBook {
   id: string;
+  spriteId: string;
   title: string;
   subtitle: string;
   meta: string;
-  tab: Exclude<ShelfTabId, 'ALL'>;
   /** Which Record Wall category filter opens when selecting this book */
-  wallCategory: 'All' | RecordCategory;
+  wallCategory: string;
 }
 
-/** 12 3D VHS album books on the endless shelf, ordered symmetrically around index 5 (Lover) */
+/** Starter books when signed out — strictly matching the real albums only */
 export const ALBUM_BOOKS: AlbumBook[] = [
   {
-    id: 'valley',
-    title: 'Bhajan Classics',
-    subtitle: 'BHAJAN / भजन संग्रह',
-    meta: '5 Songs · Opens Full Wall',
-    tab: 'BHAJAN',
-    wallCategory: 'All',
-  },
-  {
-    id: 'bluehour',
-    title: 'Evening Pop',
-    subtitle: 'POP / शाम के गीत',
-    meta: 'All Collection · Ready for Links',
-    tab: 'POP',
-    wallCategory: 'All',
-  },
-  {
-    id: 'river',
-    title: 'Second Collection',
-    subtitle: 'SECOND / दूसरा एल्बम',
-    meta: '3 Songs · मुझे तूने मालिक, Teri Marzi, Ye Chamak',
-    tab: 'SECOND',
-    wallCategory: 'Second',
-  },
-  {
-    id: 'summer',
-    title: 'Golden Hits',
-    subtitle: 'POP / सुनहरे गीत',
-    meta: 'All Collection · Ready for Links',
-    tab: 'POP',
-    wallCategory: 'All',
-  },
-  {
-    id: 'green',
-    title: 'Morning Prayers',
-    subtitle: 'BHAJAN / सुबह का भजन',
-    meta: 'Lover Shelf · 2 Songs',
-    tab: 'BHAJAN',
-    wallCategory: 'Lover',
-  },
-  {
-    id: 'noon',
+    id: 'lover',
+    spriteId: 'noon',
     title: 'Lover',
-    subtitle: 'LOVER / कहते हैं हनुमान · हे महावीर',
-    meta: '2 YouTube Songs',
-    tab: 'LOVER',
+    subtitle: '2 Songs',
+    meta: 'कहते हैं हनुमान · हे महावीर करो कल्याण',
     wallCategory: 'Lover',
   },
   {
-    id: 'observer',
+    id: 'second',
+    spriteId: 'observer',
     title: 'Second',
-    subtitle: 'SECOND / मुझे तूने मालिक · Teri Marzi · Ye Chamak',
-    meta: '3 YouTube Songs',
-    tab: 'SECOND',
+    subtitle: '3 Songs',
+    meta: 'मुझे तूने मालिक · Teri Marzi Ka Gulam · Ye Chamak Ye Dhamak',
     wallCategory: 'Second',
-  },
-  {
-    id: 'birds',
-    title: 'All Songs',
-    subtitle: 'ALL / सभी गीत संग्रह',
-    meta: '5 YouTube Songs',
-    tab: 'BHAJAN',
-    wallCategory: 'All',
-  },
-  {
-    id: 'storm',
-    title: 'Midnight Moods',
-    subtitle: 'LOVER / रात के गीत',
-    meta: 'Lover Shelf · 2 Songs',
-    tab: 'LOVER',
-    wallCategory: 'Lover',
-  },
-  {
-    id: 'tide',
-    title: 'Acoustic Waves',
-    subtitle: 'POP / ध्वनि तरंगें',
-    meta: 'All Collection · Ready for Links',
-    tab: 'POP',
-    wallCategory: 'All',
-  },
-  {
-    id: 'war',
-    title: 'Devotional',
-    subtitle: 'BHAJAN / भक्ति संगीत',
-    meta: 'Second Shelf · 3 Songs',
-    tab: 'BHAJAN',
-    wallCategory: 'Second',
-  },
-  {
-    id: 'door',
-    title: 'Open Archive',
-    subtitle: 'POP / पूरा संग्रह',
-    meta: '5 YouTube Songs',
-    tab: 'POP',
-    wallCategory: 'All',
   },
 ];

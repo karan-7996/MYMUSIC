@@ -1,7 +1,7 @@
 /**
  * Lightweight YouTube IFrame API controller for audio playback inside Record Wall.
- * Mounts an active off-screen-opacity iframe (not display:none) so browsers allow
- * smooth playback while keeping the room photograph visually unobstructed.
+ * Mounts an active low-opacity iframe (not display:none) with playsinline and
+ * Media Session compatibility so desktop and mobile browsers keep controls responsive.
  */
 
 interface YTPlayerInstance {
@@ -11,6 +11,7 @@ interface YTPlayerInstance {
   pauseVideo(): void;
   stopVideo(): void;
   getPlayerState(): number;
+  getIframe?: () => HTMLIFrameElement;
   destroy(): void;
 }
 
@@ -47,11 +48,13 @@ declare global {
 export interface YouTubeCallbacks {
   onEnded?: () => void;
   onPlaying?: () => void;
+  onPaused?: () => void;
   onError?: (code: number) => void;
 }
 
 const YT_ENDED = 0;
 const YT_PLAYING = 1;
+const YT_PAUSED = 2;
 
 class YouTubeAudioController {
   private player: YTPlayerInstance | null = null;
@@ -61,7 +64,29 @@ class YouTubeAudioController {
   private loadedVideoId: string | null = null;
   private pendingVideoId: string | null = null;
   private shouldPlay = false;
+  private userInitiatedPause = false;
   private callbacks: YouTubeCallbacks = {};
+  private visibilityBound = false;
+
+  private bindVisibilityListener(): void {
+    if (this.visibilityBound || typeof document === 'undefined') return;
+    this.visibilityBound = true;
+    document.addEventListener('visibilitychange', () => {
+      // If browser pauses when switching away while user wants playback, retry gently
+      if (this.shouldPlay && !this.userInitiatedPause && this.player && this.ready) {
+        if (document.visibilityState === 'visible') {
+          try {
+            const st = this.player.getPlayerState();
+            if (st === YT_PAUSED) {
+              this.player.playVideo();
+            }
+          } catch {
+            // ignore player busy states
+          }
+        }
+      }
+    });
+  }
 
   private ensureContainer(): HTMLDivElement {
     if (this.container && document.body.contains(this.container)) {
@@ -77,7 +102,7 @@ class YouTubeAudioController {
     wrapper.style.opacity = '0.001';
     wrapper.style.pointerEvents = 'none';
     wrapper.style.overflow = 'hidden';
-    wrapper.style.zIndex = '-1';
+    wrapper.style.zIndex = '0';
 
     const mount = document.createElement('div');
     wrapper.appendChild(mount);
@@ -86,10 +111,26 @@ class YouTubeAudioController {
     return wrapper;
   }
 
+  private patchIframeAttributes(): void {
+    try {
+      const iframe = this.player?.getIframe?.();
+      if (!iframe) return;
+      iframe.setAttribute(
+        'allow',
+        'autoplay; encrypted-media; picture-in-picture; fullscreen',
+      );
+      iframe.setAttribute('playsinline', '1');
+      iframe.setAttribute('tabindex', '-1');
+    } catch {
+      // ignore if iframe unavailable
+    }
+  }
+
   private createPlayer(initialVideoId: string): void {
     if (!window.YT || !window.YT.Player || this.player) return;
     const wrapper = this.ensureContainer();
     const mount = wrapper.firstElementChild as HTMLElement;
+    this.bindVisibilityListener();
 
     this.player = new window.YT.Player(mount, {
       width: 200,
@@ -109,6 +150,7 @@ class YouTubeAudioController {
         onReady: () => {
           this.ready = true;
           this.loadedVideoId = initialVideoId;
+          this.patchIframeAttributes();
           if (this.shouldPlay && this.pendingVideoId) {
             const target = this.pendingVideoId;
             if (target !== initialVideoId) {
@@ -121,12 +163,18 @@ class YouTubeAudioController {
         },
         onStateChange: (event) => {
           if (event.data === YT_ENDED) {
+            this.shouldPlay = false;
             this.callbacks.onEnded?.();
           } else if (event.data === YT_PLAYING) {
+            this.userInitiatedPause = false;
             this.callbacks.onPlaying?.();
+          } else if (event.data === YT_PAUSED && !this.userInitiatedPause) {
+            // Browser/OS paused playback externally (e.g. mobile lock screen / background)
+            this.callbacks.onPaused?.();
           }
         },
         onError: (event) => {
+          this.shouldPlay = false;
           this.callbacks.onError?.(event.data);
         },
       },
@@ -165,6 +213,7 @@ class YouTubeAudioController {
     this.callbacks = callbacks;
     this.pendingVideoId = videoId;
     this.shouldPlay = true;
+    this.userInitiatedPause = false;
 
     if (!this.player) {
       this.loadApi(videoId);
@@ -183,6 +232,7 @@ class YouTubeAudioController {
 
   public pause(): void {
     this.shouldPlay = false;
+    this.userInitiatedPause = true;
     if (this.player && this.ready) {
       try {
         this.player.pauseVideo();
@@ -194,6 +244,7 @@ class YouTubeAudioController {
 
   public stop(): void {
     this.shouldPlay = false;
+    this.userInitiatedPause = true;
     if (this.player && this.ready) {
       try {
         this.player.stopVideo();
@@ -205,6 +256,7 @@ class YouTubeAudioController {
 
   public destroy(): void {
     this.shouldPlay = false;
+    this.userInitiatedPause = true;
     if (this.player) {
       try {
         this.player.destroy();

@@ -8,18 +8,12 @@ import {
 } from 'react';
 import {
   ALBUM_BOOKS,
+  BOOK_SPRITE_IDS,
   SHEETS,
-  SHELF_TABS,
   getCropStyle,
   type AlbumBook,
-  type ShelfTabId,
 } from '../data/albums';
 import { SHELF_RECORDS } from '../data/records';
-
-const COUNT = ALBUM_BOOKS.length; // 12
-const COPIES = 3;
-const TOTAL = COUNT * COPIES; // 36
-const START_INDEX = 5; // Centered on 'Lover'
 
 function smoothstep(x: number): number {
   const c = Math.max(0, Math.min(1, x));
@@ -32,16 +26,13 @@ function B(r: number): number {
   return (r + Math.sin(Math.PI * r) / Math.PI) / 2;
 }
 
-function mod(n: number, m: number): number {
-  return ((n % m) + m) % m;
-}
-
 function getReducedMotion(): boolean {
   if (typeof window === 'undefined' || !window.matchMedia) return false;
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 interface AlbumShelfHeroProps {
+  albums?: AlbumBook[];
   isDetailOpen: boolean;
   hasBottomPlayer?: boolean;
   totalSongs?: number;
@@ -53,16 +44,18 @@ interface AlbumShelfHeroProps {
 }
 
 export function AlbumShelfHero({
+  albums = ALBUM_BOOKS,
   isDetailOpen,
   hasBottomPlayer = false,
   totalSongs = SHELF_RECORDS.length,
-  totalAlbums = 2,
+  totalAlbums = albums.length,
   isSignedIn = false,
   onOpenLibrary,
   onOpenAlbum,
   getActiveCoverRectRef,
 }: AlbumShelfHeroProps) {
-  const [activeFilm, setActiveFilm] = useState(START_INDEX);
+  const count = albums.length;
+  const [activeFilm, setActiveFilm] = useState(0);
   const [isFinePointer, setIsFinePointer] = useState(false);
 
   const stageWrapRef = useRef<HTMLElement | null>(null);
@@ -81,12 +74,15 @@ export function AlbumShelfHero({
   const subtitleMaskRef = useRef<HTMLDivElement | null>(null);
   const metaMaskRef = useRef<HTMLDivElement | null>(null);
 
+  const albumsRef = useRef(albums);
+  albumsRef.current = albums;
+
   // Motion engine refs (single rAF loop)
   const stateRef = useRef({
-    s: START_INDEX + COUNT,
-    T: START_INDEX + COUNT,
+    s: 0,
+    T: 0,
     hover: -1,
-    active: START_INDEX,
+    active: 0,
     mx: typeof window !== 'undefined' ? window.innerWidth / 2 : 720,
     my: typeof window !== 'undefined' ? window.innerHeight / 2 : 450,
     cx: typeof window !== 'undefined' ? window.innerWidth / 2 : 720,
@@ -103,7 +99,7 @@ export function AlbumShelfHero({
     ws: 60,
     d: 190,
     gap: 11,
-    lifts: new Float32Array(TOTAL),
+    lifts: new Map<number, number>(),
     isOpen: isDetailOpen,
   });
 
@@ -119,7 +115,19 @@ export function AlbumShelfHero({
     }
   }, [isDetailOpen]);
 
-  // Preload all four Higgsfield sprite sheets once
+  // Clamp active index cleanly when albums are added or deleted
+  useEffect(() => {
+    const maxIdx = Math.max(0, count - 1);
+    const st = stateRef.current;
+    if (st.T > maxIdx) st.T = maxIdx;
+    if (st.s > maxIdx) st.s = maxIdx;
+    if (st.active > maxIdx) {
+      st.active = maxIdx;
+      setActiveFilm(maxIdx);
+    }
+  }, [count]);
+
+  // Preload all four sprite sheets once
   useEffect(() => {
     Object.values(SHEETS).forEach(([url]) => {
       const img = new Image();
@@ -138,14 +146,17 @@ export function AlbumShelfHero({
     return () => mq.removeEventListener('change', sync);
   }, []);
 
-  // Precompute background crop styles for all 12 books
+  // Precompute background crop styles for the real albums only
   const cropStyles = useMemo(
     () =>
-      ALBUM_BOOKS.map((b) => ({
-        spine: getCropStyle(`spine-${b.id}`),
-        cover: getCropStyle(`cover-${b.id}`),
-      })),
-    [],
+      albums.map((b, idx) => {
+        const sprite = b.spriteId || BOOK_SPRITE_IDS[idx % BOOK_SPRITE_IDS.length];
+        return {
+          spine: getCropStyle(`spine-${sprite}`),
+          cover: getCropStyle(`cover-${sprite}`),
+        };
+      }),
+    [albums],
   );
 
   // Measure --H and update CSS vars --ws and --d
@@ -175,18 +186,10 @@ export function AlbumShelfHero({
 
   // Helper to get active cover screen rect for the expanding paper sheet
   const getActiveCoverRect = useCallback((): DOMRect | null => {
+    const list = albumsRef.current;
+    if (list.length === 0) return null;
     const st = stateRef.current;
-    const centerV = mod(Math.round(st.s), TOTAL);
-    let bestV = centerV;
-    let bestR = Infinity;
-    for (let v = 0; v < TOTAL; v++) {
-      let r = mod(v - st.s, TOTAL);
-      if (r > TOTAL / 2) r -= TOTAL;
-      if (Math.abs(r) < Math.abs(bestR)) {
-        bestR = r;
-        bestV = v;
-      }
-    }
+    const bestV = Math.max(0, Math.min(list.length - 1, Math.round(st.s)));
     const face = coverFaceRefs.current[bestV];
     return face ? face.getBoundingClientRect() : null;
   }, []);
@@ -197,7 +200,7 @@ export function AlbumShelfHero({
     }
   }, [getActiveCoverRectRef, getActiveCoverRect]);
 
-  // Masked caption swap via Web Animations API (no opacity fades)
+  // Masked caption swap via Web Animations API
   const swapMaskLine = useCallback(
     (container: HTMLDivElement | null, text: string, dir: number) => {
       if (!container) return;
@@ -213,7 +216,6 @@ export function AlbumShelfHero({
         return;
       }
 
-      // Position leaving spans absolutely so both overlap inside the mask
       Array.from(container.children).forEach((child) => {
         const el = child as HTMLElement;
         if (el.dataset.leaving === '1') return;
@@ -242,59 +244,74 @@ export function AlbumShelfHero({
     [],
   );
 
-  // Initial caption fill on mount
-  useLayoutEffect(() => {
-    const book = ALBUM_BOOKS[START_INDEX];
-    swapMaskLine(titleMaskRef.current, book.title, 1);
-    swapMaskLine(subtitleMaskRef.current, book.subtitle, 1);
-    swapMaskLine(metaMaskRef.current, book.meta, 1);
-  }, [swapMaskLine]);
+  const safeActiveIdx = Math.max(0, Math.min(Math.max(0, count - 1), activeFilm));
+  const activeBook = albums[safeActiveIdx] ?? null;
 
-  // Slide cobalt indicator behind active category tab
+  // Keep caption text synced whenever the active album or its song counts change
+  useLayoutEffect(() => {
+    if (!activeBook) {
+      swapMaskLine(titleMaskRef.current, 'No albums yet', 1);
+      swapMaskLine(subtitleMaskRef.current, 'Create your first album in Library', 1);
+      swapMaskLine(metaMaskRef.current, '', 1);
+      return;
+    }
+    swapMaskLine(titleMaskRef.current, activeBook.title, 1);
+    swapMaskLine(subtitleMaskRef.current, activeBook.subtitle, 1);
+    swapMaskLine(metaMaskRef.current, activeBook.meta, 1);
+  }, [activeBook?.id, activeBook?.title, activeBook?.subtitle, activeBook?.meta, swapMaskLine]);
+
+  // Slide cobalt indicator behind active album tab
   useLayoutEffect(() => {
     const sync = () => {
-      const activeBook = ALBUM_BOOKS[activeFilm];
-      const tabIdx = SHELF_TABS.findIndex((t) => t.id === activeBook.tab);
-      const btn = tabBtnRefs.current[tabIdx >= 0 ? tabIdx : 1];
+      const btn = tabBtnRefs.current[safeActiveIdx];
       const indicator = tabIndicatorRef.current;
-      if (!btn || !indicator) return;
+      if (!btn || !indicator) {
+        if (indicator) {
+          indicator.style.width = '0px';
+        }
+        return;
+      }
       indicator.style.width = `${btn.offsetWidth}px`;
       indicator.style.transform = `translateX(${btn.offsetLeft}px)`;
     };
     sync();
     window.addEventListener('resize', sync);
     return () => window.removeEventListener('resize', sync);
-  }, [activeFilm]);
+  }, [safeActiveIdx, albums]);
 
   // Trigger opening the active album into the Record Wall
   const triggerOpenActive = useCallback(() => {
     const st = stateRef.current;
-    if (st.isOpen) return;
-    st.T = Math.round(st.T);
-    const idx = mod(Math.round(st.T), COUNT);
-    const book = ALBUM_BOOKS[idx];
+    const list = albumsRef.current;
+    if (st.isOpen || list.length === 0) return;
+    const clamped = Math.max(0, Math.min(list.length - 1, Math.round(st.T)));
+    st.T = clamped;
+    const book = list[clamped];
     const rect = getActiveCoverRect();
     onOpenAlbumRef.current(book, rect);
   }, [getActiveCoverRect]);
 
-  // Jump to first film matching a tab by shortest path round the loop
-  const handleTabClick = (tabId: ShelfTabId) => {
-    const st = stateRef.current;
-    const targetFilmIdx =
-      tabId === 'ALL'
-        ? 0
-        : ALBUM_BOOKS.findIndex((b) => b.tab === tabId);
-    if (targetFilmIdx < 0) return;
+  const handleOpenAllWall = useCallback(() => {
+    onOpenAlbumRef.current(
+      {
+        id: '__all__',
+        spriteId: BOOK_SPRITE_IDS[0],
+        title: 'All Songs',
+        subtitle: `${totalSongs} ${totalSongs === 1 ? 'Song' : 'Songs'}`,
+        meta: '',
+        wallCategory: 'All',
+      },
+      getActiveCoverRect(),
+    );
+  }, [getActiveCoverRect, totalSongs]);
 
-    const currentRounded = Math.round(st.T);
-    const currentFilm = mod(currentRounded, COUNT);
-    let delta = targetFilmIdx - currentFilm;
-    if (delta > COUNT / 2) delta -= COUNT;
-    if (delta < -COUNT / 2) delta += COUNT;
-    st.T = currentRounded + delta;
+  const handleTabClick = (idx: number) => {
+    const list = albumsRef.current;
+    if (list.length === 0) return;
+    stateRef.current.T = Math.max(0, Math.min(list.length - 1, idx));
   };
 
-  // Single 60fps requestAnimationFrame loop driving shelf physics, 3D turn, tilt & cursor
+  // Single 60fps requestAnimationFrame loop driving finite centered 3D shelf physics
   useEffect(() => {
     let rafId = 0;
     let lastTime = performance.now();
@@ -304,12 +321,22 @@ export function AlbumShelfHero({
       lastTime = now;
       const reduced = getReducedMotion();
       const st = stateRef.current;
+      const list = albumsRef.current;
+      const n = list.length;
       const vw = window.innerWidth;
       const vh = window.innerHeight;
       const shelfCenterY = vh / 2;
 
+      // Clamp target within real albums range
+      const maxIdx = Math.max(0, n - 1);
+      if (!st.dragging) {
+        st.T = Math.max(0, Math.min(maxIdx, st.T));
+      } else {
+        st.T = Math.max(-0.35, Math.min(maxIdx + 0.35, st.T));
+      }
+
       // 1. Scroll spring
-      const k = reduced ? 1 : 1 - Math.exp(-(st.dragging ? 18 : 5.2) * dt);
+      const k = reduced ? 1 : 1 - Math.exp(-(st.dragging ? 18 : 5.6) * dt);
       const diff = st.T - st.s;
       if (Math.abs(diff) < 0.0001) {
         st.s = st.T;
@@ -317,28 +344,19 @@ export function AlbumShelfHero({
         st.s += diff * k;
       }
 
-      // Normalize beyond ±4 full loops so numbers stay crisp
-      if (Math.abs(st.s) > COUNT * 4) {
-        const shift = Math.round(st.s / COUNT) * COUNT;
-        st.s -= shift;
-        st.T -= shift;
-      }
-
-      // 2. Active film & masked caption swap
-      const newActive = mod(Math.round(st.s), COUNT);
-      if (newActive !== st.active) {
-        const dir = st.T - st.s >= 0 ? 1 : -1;
-        st.active = newActive;
-        setActiveFilm(newActive);
-        const book = ALBUM_BOOKS[newActive];
-        swapMaskLine(titleMaskRef.current, book.title, dir);
-        swapMaskLine(subtitleMaskRef.current, book.subtitle, dir);
-        swapMaskLine(metaMaskRef.current, book.meta, dir);
+      // 2. Active film sync
+      if (n > 0) {
+        const newActive = Math.max(0, Math.min(maxIdx, Math.round(st.s)));
+        if (newActive !== st.active) {
+          st.active = newActive;
+          setActiveFilm(newActive);
+        }
       }
 
       // 3. Cover mouse-hover detection & tilt smoothing
       const onCoverNow =
         !st.isOpen &&
+        n > 0 &&
         Math.abs(st.T - st.s) < 0.3 &&
         Math.abs(st.mx - vw / 2) <= 0.55 * st.d &&
         Math.abs(st.my - shelfCenterY) <= 0.55 * st.H;
@@ -354,18 +372,16 @@ export function AlbumShelfHero({
       st.tiltY += (targetTiltY - st.tiltY) * tiltEase;
       st.tiltX += (targetTiltX - st.tiltX) * tiltEase;
 
-      // 4. Update all 36 virtual tapes
+      // 4. Update EXACTLY N real 3D albums (no ghost duplicates)
       const { H, ws, d, gap } = st;
       const spreadExtra = d - ws + 1.6 * gap;
       const liftEase = reduced ? 1 : 1 - Math.exp(-12 * dt);
 
-      for (let v = 0; v < TOTAL; v++) {
+      for (let v = 0; v < n; v++) {
         const el = tapeRefs.current[v];
         if (!el) continue;
 
-        let r = mod(v - st.s, TOTAL);
-        if (r > TOTAL / 2) r -= TOTAL;
-
+        const r = v - st.s;
         const x = r * (ws + gap) + spreadExtra * B(r);
         if (Math.abs(x) > vw / 2 + 1.5 * d) {
           el.style.visibility = 'hidden';
@@ -375,8 +391,9 @@ export function AlbumShelfHero({
 
         const o = smoothstep(Math.max(0, 1 - Math.abs(r)));
         const wantLift = st.hover === v && Math.abs(r) > 0.5 ? 1 : 0;
-        st.lifts[v] += (wantLift - st.lifts[v]) * liftEase;
-        const lift = st.lifts[v];
+        const prevLift = st.lifts.get(v) ?? 0;
+        const lift = prevLift + (wantLift - prevLift) * liftEase;
+        st.lifts.set(v, lift);
 
         const y = -o * 0.025 * H - lift * 0.045 * H;
         const z = o * 0.2 * H;
@@ -396,7 +413,8 @@ export function AlbumShelfHero({
       // 5. Play ring scale & position anchored to active cover's lower-left corner
       const ring = playRingRef.current;
       if (ring) {
-        const ringScale = st.isOpen ? 0 : smoothstep(Math.max(0, 1 - Math.abs(st.T - st.s) * 3));
+        const ringScale =
+          st.isOpen || n === 0 ? 0 : smoothstep(Math.max(0, 1 - Math.abs(st.T - st.s) * 3));
         ring.style.left = `${vw / 2 - 0.5 * d - 6}px`;
         ring.style.top = `${shelfCenterY + 0.36 * H}px`;
         ring.style.transform = `translate(-50%, -50%) scale(${ringScale})`;
@@ -432,7 +450,7 @@ export function AlbumShelfHero({
 
     rafId = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(rafId);
-  }, [swapMaskLine]);
+  }, []);
 
   // Global pointer tracking, wheel & keyboard inputs while on the shelf
   useEffect(() => {
@@ -450,14 +468,15 @@ export function AlbumShelfHero({
       const target = e.target as HTMLElement | null;
       if (target?.closest('[aria-label="Manage Library"]')) return;
       const st = stateRef.current;
-      if (st.isOpen) return;
+      const maxIdx = Math.max(0, albumsRef.current.length - 1);
+      if (st.isOpen || maxIdx === 0) return;
       const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
       if (Math.abs(delta) < 1) return;
       e.preventDefault();
-      st.T += (delta / (st.ws + st.gap)) * 0.5;
+      st.T = Math.max(0, Math.min(maxIdx, st.T + (delta / (st.ws + st.gap)) * 0.5));
       if (wheelTimerRef.current !== null) window.clearTimeout(wheelTimerRef.current);
       wheelTimerRef.current = window.setTimeout(() => {
-        st.T = Math.round(st.T);
+        st.T = Math.max(0, Math.min(maxIdx, Math.round(st.T)));
       }, 160);
     };
 
@@ -475,13 +494,17 @@ export function AlbumShelfHero({
       }
       const st = stateRef.current;
       if (st.isOpen) return;
+      const maxIdx = Math.max(0, albumsRef.current.length - 1);
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
-        st.T = Math.round(st.T) - 1;
+        st.T = Math.max(0, Math.round(st.T) - 1);
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
-        st.T = Math.round(st.T) + 1;
-      } else if (e.key === 'Enter' && (document.activeElement === document.body || !document.activeElement)) {
+        st.T = Math.min(maxIdx, Math.round(st.T) + 1);
+      } else if (
+        e.key === 'Enter' &&
+        (document.activeElement === document.body || !document.activeElement)
+      ) {
         e.preventDefault();
         triggerOpenActive();
       }
@@ -501,7 +524,7 @@ export function AlbumShelfHero({
   // Shelf drag handlers
   const handleShelfPointerDown = (e: React.PointerEvent<HTMLElement>) => {
     const st = stateRef.current;
-    if (st.isOpen) return;
+    if (st.isOpen || albumsRef.current.length <= 1) return;
     st.dragging = true;
     st.dragStartX = e.clientX;
     st.dragT0 = st.T;
@@ -516,7 +539,8 @@ export function AlbumShelfHero({
       st.dragMoved = true;
     }
     if (st.dragMoved) {
-      st.T = st.dragT0 - dx / (st.ws + st.gap);
+      const maxIdx = Math.max(0, albumsRef.current.length - 1);
+      st.T = Math.max(-0.35, Math.min(maxIdx + 0.35, st.dragT0 - dx / (st.ws + st.gap)));
     }
   };
 
@@ -525,7 +549,8 @@ export function AlbumShelfHero({
     if (!st.dragging) return;
     st.dragging = false;
     if (st.dragMoved) {
-      st.T = Math.round(st.T);
+      const maxIdx = Math.max(0, albumsRef.current.length - 1);
+      st.T = Math.max(0, Math.min(maxIdx, Math.round(st.T)));
     }
   };
 
@@ -535,16 +560,12 @@ export function AlbumShelfHero({
       st.dragMoved = false;
       return;
     }
-    let r = mod(v - st.s, TOTAL);
-    if (r > TOTAL / 2) r -= TOTAL;
-    if (Math.abs(r) < 0.5) {
+    if (Math.abs(v - st.s) < 0.5) {
       triggerOpenActive();
     } else {
-      st.T = Math.round(st.T + r);
+      st.T = v;
     }
   };
-
-  const activeBook = ALBUM_BOOKS[activeFilm];
 
   return (
     <div
@@ -565,12 +586,10 @@ export function AlbumShelfHero({
         <div className="flex justify-start">
           <button
             type="button"
-            onClick={() =>
-              onOpenAlbum(ALBUM_BOOKS[7], getActiveCoverRect())
-            }
+            onClick={handleOpenAllWall}
             className="lbl lbl-box bg-transparent text-[var(--shelf-ink)] hover:bg-[var(--shelf-ink)] hover:text-white transition-colors"
           >
-            WALL / 壁
+            WALL
           </button>
         </div>
 
@@ -588,7 +607,8 @@ export function AlbumShelfHero({
 
         <div className="flex items-center justify-end gap-[14px]">
           <span className="lbl text-[var(--shelf-ink)] whitespace-nowrap max-lg:hidden">
-            {totalSongs} {totalSongs === 1 ? 'SONG' : 'SONGS'} · {totalAlbums} {totalAlbums === 1 ? 'ALBUM' : 'ALBUMS'}
+            {totalSongs} {totalSongs === 1 ? 'SONG' : 'SONGS'} · {totalAlbums}{' '}
+            {totalAlbums === 1 ? 'ALBUM' : 'ALBUMS'}
           </span>
           {onOpenLibrary && (
             <button
@@ -606,47 +626,48 @@ export function AlbumShelfHero({
         </div>
       </header>
 
-      {/* 2. Album Category Tabs */}
-      <nav
-        aria-label="Album categories"
-        className="fixed left-1/2 -translate-x-1/2 z-30 flex items-center"
-        style={{ top: 'calc(50% - var(--H) / 2 - 86px)' }}
-      >
-        <div className="relative inline-flex items-center">
-          {/* Sliding cobalt indicator behind active tab */}
-          <span
-            ref={tabIndicatorRef}
-            aria-hidden="true"
-            className="absolute left-0 top-0 h-[23px] bg-[var(--cobalt)] pointer-events-none"
-            style={{
-              transition:
-                'width 0.6s cubic-bezier(0.2, 0.8, 0.2, 1), transform 0.6s cubic-bezier(0.2, 0.8, 0.2, 1)',
-            }}
-          />
-          {SHELF_TABS.map((tab, idx) => {
-            const isActive = activeBook.tab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                ref={(el) => {
-                  tabBtnRefs.current[idx] = el;
-                }}
-                type="button"
-                aria-pressed={isActive}
-                onClick={() => handleTabClick(tab.id)}
-                className={`lbl relative z-10 h-[23px] px-[11px] max-md:px-[7px] border border-[var(--rule)] bg-transparent whitespace-nowrap ${
-                  idx > 0 ? '-ml-px' : ''
-                } ${isActive ? 'text-white' : 'text-[var(--shelf-ink)]'}`}
-                style={{ transition: 'color 0.45s cubic-bezier(0.2, 0.8, 0.2, 1)' }}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+      {/* 2. Real Album Tabs (only as many as actually exist) */}
+      {count > 0 && (
+        <nav
+          aria-label="Albums"
+          className="fixed left-1/2 -translate-x-1/2 z-30 flex items-center max-w-[92vw] overflow-x-auto"
+          style={{ top: 'calc(50% - var(--H) / 2 - 86px)' }}
+        >
+          <div className="relative inline-flex items-center">
+            <span
+              ref={tabIndicatorRef}
+              aria-hidden="true"
+              className="absolute left-0 top-0 h-[23px] bg-[var(--cobalt)] pointer-events-none"
+              style={{
+                transition:
+                  'width 0.6s cubic-bezier(0.2, 0.8, 0.2, 1), transform 0.6s cubic-bezier(0.2, 0.8, 0.2, 1)',
+              }}
+            />
+            {albums.map((album, idx) => {
+              const isActive = idx === safeActiveIdx;
+              return (
+                <button
+                  key={album.id}
+                  ref={(el) => {
+                    tabBtnRefs.current[idx] = el;
+                  }}
+                  type="button"
+                  aria-pressed={isActive}
+                  onClick={() => handleTabClick(idx)}
+                  className={`lbl relative z-10 h-[23px] px-[12px] max-md:px-[8px] border border-[var(--rule)] bg-transparent whitespace-nowrap ${
+                    idx > 0 ? '-ml-px' : ''
+                  } ${isActive ? 'text-white' : 'text-[var(--shelf-ink)]'}`}
+                  style={{ transition: 'color 0.45s cubic-bezier(0.2, 0.8, 0.2, 1)' }}
+                >
+                  {album.title}
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
 
-      {/* 3. Endless 3D Album Shelf Stage */}
+      {/* 3. Finite 3D Album Shelf Stage (exact count of real albums) */}
       <section
         ref={stageWrapRef}
         aria-label="Album shelf"
@@ -661,73 +682,88 @@ export function AlbumShelfHero({
         onPointerCancel={handleShelfPointerUp}
         onPointerLeave={handleShelfPointerUp}
       >
-        <div ref={stageRef} className="shelf-stage">
-          {Array.from({ length: TOTAL }).map((_, v) => {
-            const bookIdx = v % COUNT;
-            const book = ALBUM_BOOKS[bookIdx];
-            const styles = cropStyles[bookIdx];
-            return (
-              <div
-                key={v}
-                ref={(el) => {
-                  tapeRefs.current[v] = el;
-                }}
-                role="button"
-                tabIndex={-1}
-                aria-label={`${book.title} — ${book.meta}`}
-                className="tape"
-                onPointerEnter={() => {
-                  stateRef.current.hover = v;
-                }}
-                onPointerLeave={() => {
-                  if (stateRef.current.hover === v) {
-                    stateRef.current.hover = -1;
-                  }
-                }}
-                onClick={() => handleTapeClick(v)}
+        {count === 0 ? (
+          <div className="w-full h-full flex flex-col items-center justify-center gap-3 text-center px-6">
+            <p className="lbl text-[var(--shelf-ink)]/60">No albums yet</p>
+            {onOpenLibrary && (
+              <button
+                type="button"
+                onClick={onOpenLibrary}
+                className="lbl lbl-box bg-[var(--cobalt)] border-[var(--cobalt)] text-white hover:bg-[var(--shelf-ink)] hover:border-[var(--shelf-ink)] transition-colors"
               >
+                Create Album
+              </button>
+            )}
+          </div>
+        ) : (
+          <div ref={stageRef} className="shelf-stage">
+            {albums.map((book, v) => {
+              const styles = cropStyles[v];
+              return (
                 <div
+                  key={book.id}
                   ref={(el) => {
-                    spineFaceRefs.current[v] = el;
+                    tapeRefs.current[v] = el;
                   }}
-                  className="tape-face tape-sp"
-                  style={styles.spine}
-                />
-                <div
-                  ref={(el) => {
-                    coverFaceRefs.current[v] = el;
+                  role="button"
+                  tabIndex={-1}
+                  aria-label={`${book.title} — ${book.subtitle}`}
+                  className="tape"
+                  onPointerEnter={() => {
+                    stateRef.current.hover = v;
                   }}
-                  className="tape-face tape-cv"
-                  style={styles.cover}
-                />
-              </div>
-            );
-          })}
-        </div>
+                  onPointerLeave={() => {
+                    if (stateRef.current.hover === v) {
+                      stateRef.current.hover = -1;
+                    }
+                  }}
+                  onClick={() => handleTapeClick(v)}
+                >
+                  <div
+                    ref={(el) => {
+                      spineFaceRefs.current[v] = el;
+                    }}
+                    className="tape-face tape-sp"
+                    style={styles.spine}
+                  />
+                  <div
+                    ref={(el) => {
+                      coverFaceRefs.current[v] = el;
+                    }}
+                    className="tape-face tape-cv"
+                    style={styles.cover}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {/* 4. Cobalt Play Ring */}
-      <button
-        ref={playRingRef}
-        type="button"
-        aria-label={`Open ${activeBook.title}`}
-        onClick={triggerOpenActive}
-        className="fixed z-30 w-[42px] h-[42px] rounded-full border border-[var(--cobalt)] text-[var(--cobalt)] flex items-center justify-center"
-        style={{
-          background: 'rgba(237, 235, 230, 0.75)',
-        }}
-      >
-        <svg
-          width="12"
-          height="12"
-          viewBox="0 0 12 12"
-          fill="currentColor"
-          aria-hidden="true"
-          style={{ marginLeft: '2px' }}
+      {count > 0 && (
+        <button
+          ref={playRingRef}
+          type="button"
+          aria-label={`Open ${activeBook?.title ?? 'album'}`}
+          onClick={triggerOpenActive}
+          className="fixed z-30 w-[42px] h-[42px] rounded-full border border-[var(--cobalt)] text-[var(--cobalt)] flex items-center justify-center"
+          style={{
+            background: 'rgba(237, 235, 230, 0.75)',
+          }}
         >
-          <path d="M2 1.2L10.4 6L2 10.8V1.2Z" />
-        </svg>
-      </button>
+          <svg
+            width="12"
+            height="12"
+            viewBox="0 0 12 12"
+            fill="currentColor"
+            aria-hidden="true"
+            style={{ marginLeft: '2px' }}
+          >
+            <path d="M2 1.2L10.4 6L2 10.8V1.2Z" />
+          </svg>
+        </button>
+      )}
 
       {/* 5. Masked Caption */}
       <div
@@ -752,74 +788,67 @@ export function AlbumShelfHero({
         />
       </div>
 
-      {/* 6. Previous / Next Arrows */}
-      <button
-        type="button"
-        aria-label="Previous album"
-        onClick={() => {
-          stateRef.current.T = Math.round(stateRef.current.T) - 1;
-        }}
-        className="fixed z-30 left-[20px] max-md:left-[6px] w-[44px] h-[44px] flex items-center justify-center bg-transparent border-0 text-[var(--shelf-ink)]"
-        style={{ top: 'calc(50% + var(--H) / 2 + 40px)' }}
-      >
-        <svg width="18" height="10" viewBox="0 0 18 10" fill="none" stroke="currentColor" strokeWidth="1.2" aria-hidden="true">
-          <path d="M5 1L1 5L5 9" />
-          <line x1="1" y1="5" x2="17" y2="5" />
-        </svg>
-      </button>
+      {/* 6. Previous / Next Arrows (only when >1 album exists) */}
+      {count > 1 && (
+        <>
+          <button
+            type="button"
+            aria-label="Previous album"
+            disabled={safeActiveIdx <= 0}
+            onClick={() => {
+              stateRef.current.T = Math.max(0, Math.round(stateRef.current.T) - 1);
+            }}
+            className="fixed z-30 left-[20px] max-md:left-[6px] w-[44px] h-[44px] flex items-center justify-center bg-transparent border-0 text-[var(--shelf-ink)] disabled:opacity-25 transition-opacity"
+            style={{ top: 'calc(50% + var(--H) / 2 + 40px)' }}
+          >
+            <svg width="18" height="10" viewBox="0 0 18 10" fill="none" stroke="currentColor" strokeWidth="1.2" aria-hidden="true">
+              <path d="M5 1L1 5L5 9" />
+              <line x1="1" y1="5" x2="17" y2="5" />
+            </svg>
+          </button>
 
-      <button
-        type="button"
-        aria-label="Next album"
-        onClick={() => {
-          stateRef.current.T = Math.round(stateRef.current.T) + 1;
-        }}
-        className="fixed z-30 right-[20px] max-md:right-[6px] w-[44px] h-[44px] flex items-center justify-center bg-transparent border-0 text-[var(--shelf-ink)]"
-        style={{ top: 'calc(50% + var(--H) / 2 + 40px)' }}
-      >
-        <svg width="18" height="10" viewBox="0 0 18 10" fill="none" stroke="currentColor" strokeWidth="1.2" aria-hidden="true">
-          <path d="M13 1L17 5L13 9" />
-          <line x1="17" y1="5" x2="1" y2="5" />
-        </svg>
-      </button>
+          <button
+            type="button"
+            aria-label="Next album"
+            disabled={safeActiveIdx >= count - 1}
+            onClick={() => {
+              stateRef.current.T = Math.min(count - 1, Math.round(stateRef.current.T) + 1);
+            }}
+            className="fixed z-30 right-[20px] max-md:right-[6px] w-[44px] h-[44px] flex items-center justify-center bg-transparent border-0 text-[var(--shelf-ink)] disabled:opacity-25 transition-opacity"
+            style={{ top: 'calc(50% + var(--H) / 2 + 40px)' }}
+          >
+            <svg width="18" height="10" viewBox="0 0 18 10" fill="none" stroke="currentColor" strokeWidth="1.2" aria-hidden="true">
+              <path d="M13 1L17 5L13 9" />
+              <line x1="17" y1="5" x2="1" y2="5" />
+            </svg>
+          </button>
+        </>
+      )}
 
-      {/* 7. Footer */}
+      {/* 7. Clean Footer */}
       <footer
         className={`fixed inset-x-0 bottom-[26px] max-md:bottom-[18px] z-30 px-[32px] max-md:px-[16px] flex items-center justify-between pointer-events-none ${
           hasBottomPlayer ? 'max-lg:opacity-0' : ''
         }`}
       >
-        <span className="lbl text-[var(--shelf-ink)]">SELECT ANY ALBUM TO OPEN RECORD WALL</span>
-        <span className="lbl text-[var(--shelf-ink)] pointer-events-auto">
-          <button
-            type="button"
-            onClick={() => handleTabClick('LOVER')}
-            className="bg-transparent border-0 p-0 lbl text-[var(--shelf-ink)] hover:text-[var(--cobalt)] transition-colors"
-          >
-            LOVER
-          </button>
-          <span className="mx-[6px] opacity-50">/</span>
-          <button
-            type="button"
-            onClick={() => handleTabClick('SECOND')}
-            className="bg-transparent border-0 p-0 lbl text-[var(--shelf-ink)] hover:text-[var(--cobalt)] transition-colors"
-          >
-            SECOND
-          </button>
-        </span>
+        <span className="lbl text-[var(--shelf-ink)]">SELECT AN ALBUM TO OPEN</span>
+        {count > 0 && (
+          <span className="lbl text-[var(--shelf-ink)] pointer-events-auto">
+            {safeActiveIdx + 1} / {count}
+          </span>
+        )}
       </footer>
 
-      {/* Paper Grain Overlay (above shelf & caption, below Record Wall dialog) */}
+      {/* Paper Grain Overlay */}
       <div className="paper-grain" aria-hidden="true" />
 
-      {/* 8. Custom Ring Cursor (fine pointers only) */}
+      {/* 8. Custom Ring Cursor (English only) */}
       {isFinePointer && !isDetailOpen && (
         <div ref={cursorRef} className="hero-cursor" aria-hidden="true">
           <span className="hero-cursor-ring" />
           <span className="hero-cursor-dot" />
           <span className="hero-cursor-label">
             <span>OPEN</span>
-            <span>開く</span>
           </span>
         </div>
       )}

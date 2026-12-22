@@ -7,7 +7,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { LibraryProvider, useLibrary } from './context/LibraryContext';
 import { youtubeAudio } from './audio/youtubePlayer';
 import type { AlbumRecord, RecordCategory } from './data/records';
-import type { AlbumBook } from './data/albums';
+import { BOOK_SPRITE_IDS, type AlbumBook } from './data/albums';
 
 function getReducedMotion(): boolean {
   if (typeof window === 'undefined' || !window.matchMedia) return false;
@@ -36,12 +36,15 @@ function rectToInset(rect: DOMRect | null): { clipPath: string; origin: string }
 function AppShell() {
   const {
     user,
+    needsDriveReconnect,
     hasCloudLibrary,
     records,
     categories,
     openLibrary,
     toggleLikeSong,
   } = useLibrary();
+
+  const isDriveConnected = Boolean(user && !needsDriveReconnect);
 
   const [isWallOpen, setIsWallOpen] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<'All' | RecordCategory>('Lover');
@@ -68,13 +71,29 @@ function AppShell() {
     return records.find((r) => r.youtubeId === nowPlaying.youtubeId) ?? nowPlaying;
   }, [nowPlaying, records]);
 
-  // Explicitly start playing a record (only called when user clicks Play / disc / Space / prev / next)
+  const recordsRef = useRef(records);
+  recordsRef.current = records;
+
+  // Explicitly start playing a record (only called when user clicks Play / disc / Space / prev / next / auto-next)
   const handlePlayRecord = useCallback((rec: AlbumRecord) => {
     setNowPlaying(rec);
     setYtError(false);
     setIsPlaying(true);
     youtubeAudio.play(rec.youtubeId, {
-      onEnded: () => setIsPlaying(false),
+      onPlaying: () => setIsPlaying(true),
+      onPaused: () => setIsPlaying(false),
+      onEnded: () => {
+        const list = recordsRef.current;
+        if (list.length > 1) {
+          const idx = list.findIndex((r) => r.youtubeId === rec.youtubeId);
+          const next = list[(idx + 1 + list.length) % list.length];
+          if (next) {
+            handlePlayRecord(next);
+            return;
+          }
+        }
+        setIsPlaying(false);
+      },
       onError: () => {
         setYtError(true);
         setIsPlaying(false);
@@ -95,7 +114,20 @@ function AppShell() {
         setIsPlaying(true);
         setYtError(false);
         youtubeAudio.play(rec.youtubeId, {
-          onEnded: () => setIsPlaying(false),
+          onPlaying: () => setIsPlaying(true),
+          onPaused: () => setIsPlaying(false),
+          onEnded: () => {
+            const list = recordsRef.current;
+            if (list.length > 1) {
+              const idx = list.findIndex((r) => r.youtubeId === rec.youtubeId);
+              const next = list[(idx + 1 + list.length) % list.length];
+              if (next) {
+                handlePlayRecord(next);
+                return;
+              }
+            }
+            setIsPlaying(false);
+          },
           onError: () => {
             setYtError(true);
             setIsPlaying(false);
@@ -128,6 +160,62 @@ function AppShell() {
     setYtError(false);
     setNowPlaying(null);
   }, []);
+
+  // Sync Media Session API so mobile lock-screen / notification bar shows title & controls
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    const ms = navigator.mediaSession;
+
+    if (!syncedNowPlaying) {
+      ms.metadata = null;
+      ms.playbackState = 'none';
+      return;
+    }
+
+    try {
+      ms.metadata = new MediaMetadata({
+        title: syncedNowPlaying.title,
+        artist: syncedNowPlaying.category,
+        album: 'Record Wall',
+        artwork: [
+          {
+            src: `https://i.ytimg.com/vi/${syncedNowPlaying.youtubeId}/hqdefault.jpg`,
+            sizes: '480x360',
+            type: 'image/jpeg',
+          },
+        ],
+      });
+    } catch {
+      // ignore on browsers without MediaMetadata constructor
+    }
+
+    ms.playbackState = isPlaying ? 'playing' : 'paused';
+
+    const safeSet = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
+      try {
+        ms.setActionHandler(action, handler);
+      } catch {
+        // unsupported action
+      }
+    };
+
+    safeSet('play', () => handlePlayRecord(syncedNowPlaying));
+    safeSet('pause', () => {
+      setIsPlaying(false);
+      youtubeAudio.pause();
+    });
+    safeSet('previoustrack', () => handleStepTrack(-1));
+    safeSet('nexttrack', () => handleStepTrack(1));
+    safeSet('stop', handleStopAndClosePlayer);
+
+    return () => {
+      safeSet('play', null);
+      safeSet('pause', null);
+      safeSet('previoustrack', null);
+      safeSet('nexttrack', null);
+      safeSet('stop', null);
+    };
+  }, [syncedNowPlaying, isPlaying, handlePlayRecord, handleStepTrack, handleStopAndClosePlayer]);
 
   const handleOpenAlbum = useCallback((book: AlbumBook, coverRect: DOMRect | null) => {
     setSelectedCategory(book.wallCategory);
@@ -174,10 +262,10 @@ function AppShell() {
       handleOpenAlbum(
         {
           id: albumName,
+          spriteId: BOOK_SPRITE_IDS[0],
           title: albumName,
           subtitle: albumName,
           meta: '',
-          tab: 'LOVER',
           wallCategory: albumName,
         },
         getActiveCoverRectRef.current?.() ?? null,
@@ -243,17 +331,39 @@ function AppShell() {
     [toggleLikeSong],
   );
 
-  const totalAlbums = Math.max(0, categories.length - 1);
+  // Build shelf books strictly from the real albums (no fake extra books)
+  const shelfAlbums = useMemo<AlbumBook[]>(() => {
+    const albumNames = categories.filter((c) => c !== 'All');
+    return albumNames.map((name, idx) => {
+      const albumSongs = records.filter((r) => r.category === name);
+      const count = albumSongs.length;
+      const preview = albumSongs
+        .slice(0, 3)
+        .map((r) => r.title)
+        .join(' · ');
+      return {
+        id: name,
+        spriteId: BOOK_SPRITE_IDS[idx % BOOK_SPRITE_IDS.length],
+        title: name,
+        subtitle: `${count} ${count === 1 ? 'Song' : 'Songs'}`,
+        meta: preview || 'Empty album — add songs in Library',
+        wallCategory: name,
+      };
+    });
+  }, [categories, records]);
+
+  const totalAlbums = shelfAlbums.length;
 
   return (
     <main className="relative w-full h-full overflow-hidden">
-      {/* Screen 1: Endless 3D Album Shelf Hero */}
+      {/* Screen 1: Real Albums 3D Shelf */}
       <AlbumShelfHero
+        albums={shelfAlbums}
         isDetailOpen={isWallOpen}
         hasBottomPlayer={Boolean(syncedNowPlaying)}
         totalSongs={records.length}
         totalAlbums={totalAlbums}
-        isSignedIn={Boolean(user)}
+        isSignedIn={isDriveConnected}
         onOpenLibrary={openLibrary}
         onOpenAlbum={handleOpenAlbum}
         getActiveCoverRectRef={getActiveCoverRectRef}
@@ -276,7 +386,7 @@ function AppShell() {
           isActive={isWallOpen}
           nowPlaying={syncedNowPlaying}
           isPlaying={isPlaying}
-          isSignedIn={Boolean(user)}
+          isSignedIn={isDriveConnected}
           userName={user?.displayName}
           userPhoto={user?.photoURL}
           onPlayRecord={handlePlayRecord}

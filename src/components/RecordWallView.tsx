@@ -604,7 +604,7 @@ export function RecordWallView({
         onClick={onBack}
         className="fixed left-[32px] max-md:left-[16px] top-[31px] max-md:top-[21px] z-50 lbl lbl-box bg-[#f4f2ed]/85 backdrop-blur-sm text-[var(--shelf-ink)] hover:bg-[var(--shelf-ink)] hover:text-white transition-colors cursor-pointer"
       >
-        BACK / 戻る
+        BACK
       </button>
 
       {/* Fixed 1600×893 design canvas scaled uniformly to cover and centered */}
