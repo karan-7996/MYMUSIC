@@ -247,6 +247,19 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         return { ok: false, message: 'Sign-in cancel ho gaya.' };
       }
+      if (code === 'auth/popup-blocked') {
+        return {
+          ok: false,
+          message: 'Browser ne login popup block kar diya. Pop-ups allow karke dobara try karo.',
+        };
+      }
+      if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        return {
+          ok: false,
+          message: `Ye domain ("${host}") Firebase Authorized Domains me add nahi hai. Firebase Console → Authentication → Settings → Authorized domains me "${host}" add karo.`,
+        };
+      }
       const msg =
         err instanceof Error ? err.message : 'Google sign-in nahi ho paya. Please allow pop-ups and retry.';
       return { ok: false, message: msg };
