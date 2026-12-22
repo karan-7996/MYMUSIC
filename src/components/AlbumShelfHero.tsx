@@ -14,6 +14,8 @@ import {
   type AlbumBook,
 } from '../data/albums';
 import { SHELF_RECORDS } from '../data/records';
+import { useLanguage } from '../context/LanguageContext';
+import { LanguageSwitch } from './LanguageSwitch';
 
 function smoothstep(x: number): number {
   const c = Math.max(0, Math.min(1, x));
@@ -54,6 +56,7 @@ export function AlbumShelfHero({
   onOpenAlbum,
   getActiveCoverRectRef,
 }: AlbumShelfHeroProps) {
+  const { t } = useLanguage();
   const count = albums.length;
   const [activeFilm, setActiveFilm] = useState(0);
   const [isFinePointer, setIsFinePointer] = useState(false);
@@ -250,15 +253,15 @@ export function AlbumShelfHero({
   // Keep caption text synced whenever the active album or its song counts change
   useLayoutEffect(() => {
     if (!activeBook) {
-      swapMaskLine(titleMaskRef.current, 'No albums yet', 1);
-      swapMaskLine(subtitleMaskRef.current, 'Create your first album in Library', 1);
+      swapMaskLine(titleMaskRef.current, t.noAlbumsYet, 1);
+      swapMaskLine(subtitleMaskRef.current, t.emptyAlbumMeta, 1);
       swapMaskLine(metaMaskRef.current, '', 1);
       return;
     }
     swapMaskLine(titleMaskRef.current, activeBook.title, 1);
     swapMaskLine(subtitleMaskRef.current, activeBook.subtitle, 1);
     swapMaskLine(metaMaskRef.current, activeBook.meta, 1);
-  }, [activeBook?.id, activeBook?.title, activeBook?.subtitle, activeBook?.meta, swapMaskLine]);
+  }, [activeBook?.id, activeBook?.title, activeBook?.subtitle, activeBook?.meta, swapMaskLine, t]);
 
   // Slide cobalt indicator behind active album tab
   useLayoutEffect(() => {
@@ -296,14 +299,14 @@ export function AlbumShelfHero({
       {
         id: '__all__',
         spriteId: BOOK_SPRITE_IDS[0],
-        title: 'All Songs',
-        subtitle: `${totalSongs} ${totalSongs === 1 ? 'Song' : 'Songs'}`,
+        title: t.all,
+        subtitle: `${totalSongs} ${totalSongs === 1 ? t.songSingular : t.songPlural}`,
         meta: '',
         wallCategory: 'All',
       },
       getActiveCoverRect(),
     );
-  }, [getActiveCoverRect, totalSongs]);
+  }, [getActiveCoverRect, totalSongs, t]);
 
   const handleTabClick = (idx: number) => {
     const list = albumsRef.current;
@@ -589,26 +592,26 @@ export function AlbumShelfHero({
             onClick={handleOpenAllWall}
             className="lbl lbl-box bg-transparent text-[var(--shelf-ink)] hover:bg-[var(--shelf-ink)] hover:text-white transition-colors"
           >
-            WALL
+            {t.wall}
           </button>
         </div>
 
         <div className="flex flex-col items-center gap-[5px] text-[var(--cobalt)]">
           <span className="font-hero-logo font-bold text-[22px] max-md:text-[17px] leading-none tracking-[0.04em] whitespace-nowrap">
-            संगीत·संग्रह
+            {t.brandTitle}
           </span>
           <span
             className="font-hero-sans font-semibold text-[9px] max-md:text-[7.5px] leading-none tracking-[0.34em] uppercase whitespace-nowrap"
             style={{ paddingLeft: '0.34em' }}
           >
-            RECORD WALL
+            {t.brandSubtitle}
           </span>
         </div>
 
         <div className="flex items-center justify-end gap-[14px]">
           <span className="lbl text-[var(--shelf-ink)] whitespace-nowrap max-lg:hidden">
-            {totalSongs} {totalSongs === 1 ? 'SONG' : 'SONGS'} · {totalAlbums}{' '}
-            {totalAlbums === 1 ? 'ALBUM' : 'ALBUMS'}
+            {totalSongs} {totalSongs === 1 ? t.songSingular : t.songPlural} · {totalAlbums}{' '}
+            {totalAlbums === 1 ? t.albumSingular : t.albumPlural}
           </span>
           {onOpenLibrary && (
             <button
@@ -620,7 +623,7 @@ export function AlbumShelfHero({
                   : 'bg-transparent text-[var(--shelf-ink)] hover:bg-[var(--shelf-ink)] hover:text-white'
               }`}
             >
-              {isSignedIn ? 'LIBRARY' : 'LOGIN'}
+              {isSignedIn ? t.library : t.login}
             </button>
           )}
         </div>
@@ -684,14 +687,14 @@ export function AlbumShelfHero({
       >
         {count === 0 ? (
           <div className="w-full h-full flex flex-col items-center justify-center gap-3 text-center px-6">
-            <p className="lbl text-[var(--shelf-ink)]/60">No albums yet</p>
+            <p className="lbl text-[var(--shelf-ink)]/60">{t.noAlbumsYet}</p>
             {onOpenLibrary && (
               <button
                 type="button"
                 onClick={onOpenLibrary}
                 className="lbl lbl-box bg-[var(--cobalt)] border-[var(--cobalt)] text-white hover:bg-[var(--shelf-ink)] hover:border-[var(--shelf-ink)] transition-colors"
               >
-                Create Album
+                {t.createAlbum}
               </button>
             )}
           </div>
@@ -831,24 +834,27 @@ export function AlbumShelfHero({
           hasBottomPlayer ? 'max-lg:opacity-0' : ''
         }`}
       >
-        <span className="lbl text-[var(--shelf-ink)]">SELECT AN ALBUM TO OPEN</span>
-        {count > 0 && (
-          <span className="lbl text-[var(--shelf-ink)] pointer-events-auto">
-            {safeActiveIdx + 1} / {count}
-          </span>
-        )}
+        <span className="lbl text-[var(--shelf-ink)]">{t.selectAlbumToOpen}</span>
+        <div className="flex items-center gap-[12px] pointer-events-auto">
+          <LanguageSwitch compact />
+          {count > 0 && (
+            <span className="lbl text-[var(--shelf-ink)]">
+              {safeActiveIdx + 1} / {count}
+            </span>
+          )}
+        </div>
       </footer>
 
       {/* Paper Grain Overlay */}
       <div className="paper-grain" aria-hidden="true" />
 
-      {/* 8. Custom Ring Cursor (English only) */}
+      {/* 8. Custom Ring Cursor */}
       {isFinePointer && !isDetailOpen && (
         <div ref={cursorRef} className="hero-cursor" aria-hidden="true">
           <span className="hero-cursor-ring" />
           <span className="hero-cursor-dot" />
           <span className="hero-cursor-label">
-            <span>OPEN</span>
+            <span>{t.open}</span>
           </span>
         </div>
       )}

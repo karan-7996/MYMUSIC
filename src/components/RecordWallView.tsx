@@ -17,6 +17,8 @@ import {
   type RecordCategory,
 } from '../data/records';
 import { CoverArt } from './CoverArt';
+import { UserAvatar } from './UserAvatar';
+import { useLanguage } from '../context/LanguageContext';
 
 const CANVAS_W = 1600;
 const CANVAS_H = 893;
@@ -140,6 +142,7 @@ interface RecordWallViewProps {
   isPlaying: boolean;
   isSignedIn: boolean;
   userName?: string | null;
+  userEmail?: string | null;
   userPhoto?: string | null;
   onPlayRecord: (rec: AlbumRecord) => void;
   onTogglePlayRecord: (rec: AlbumRecord) => void;
@@ -158,6 +161,7 @@ export function RecordWallView({
   isPlaying,
   isSignedIn,
   userName,
+  userEmail,
   userPhoto,
   onPlayRecord,
   onTogglePlayRecord,
@@ -165,6 +169,7 @@ export function RecordWallView({
   onOpenLibrary,
   onBack,
 }: RecordWallViewProps) {
+  const { t } = useLanguage();
   const [metrics, setMetrics] = useState<SceneMetrics>(() =>
     computeMetrics(
       typeof window !== 'undefined' ? window.innerWidth : CANVAS_W,
@@ -604,7 +609,7 @@ export function RecordWallView({
         onClick={onBack}
         className="fixed left-[32px] max-md:left-[16px] top-[31px] max-md:top-[21px] z-50 lbl lbl-box bg-[#f4f2ed]/85 backdrop-blur-sm text-[var(--shelf-ink)] hover:bg-[var(--shelf-ink)] hover:text-white transition-colors cursor-pointer"
       >
-        BACK
+        {t.back}
       </button>
 
       {/* Fixed 1600×893 design canvas scaled uniformly to cover and centered */}
@@ -641,25 +646,34 @@ export function RecordWallView({
             style={{ left: '28px', right: '28px', top: '22px' }}
           >
             <div className="relative flex items-center gap-[10px]">
-              <div className="w-[34px] h-[34px] rounded-full overflow-hidden bg-[#d8d9de] shrink-0">
-                {!avatarFailed ? (
-                  <img
-                    src={userPhoto || AVATAR_URL}
-                    alt={userName || 'Michael'}
-                    referrerPolicy="no-referrer"
-                    draggable={false}
-                    onError={() => setAvatarFailed(true)}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center text-[13px] font-semibold text-ink">
-                    {(userName || 'M')[0].toUpperCase()}
-                  </div>
-                )}
-              </div>
+              {isSignedIn ? (
+                <UserAvatar
+                  email={userEmail}
+                  customAvatar={userPhoto}
+                  name={userName}
+                  size={34}
+                />
+              ) : (
+                <div className="w-[34px] h-[34px] rounded-full overflow-hidden bg-[#d8d9de] shrink-0">
+                  {!avatarFailed ? (
+                    <img
+                      src={AVATAR_URL}
+                      alt={t.guest}
+                      referrerPolicy="no-referrer"
+                      draggable={false}
+                      onError={() => setAvatarFailed(true)}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-[13px] font-semibold text-ink">
+                      G
+                    </div>
+                  )}
+                </div>
+              )}
               <div className="flex flex-col leading-none">
                 <span className="text-[16px] font-medium tracking-[-0.02em] text-ink max-w-[140px] truncate">
-                  {isSignedIn ? userName || 'My Shelf' : 'Guest'}
+                  {isSignedIn ? userName || t.library : t.guest}
                 </span>
                 <button
                   type="button"
@@ -670,7 +684,7 @@ export function RecordWallView({
                   }}
                   className="mt-[4px] text-[10px] text-[#0b3fa8] hover:text-ink transition-colors text-left cursor-pointer whitespace-nowrap font-medium"
                 >
-                  {isSignedIn ? 'Manage Library' : '⇥  Login / Add Songs'}
+                  {isSignedIn ? t.manageLibrary : `⇥  ${t.loginAddSongs}`}
                 </button>
               </div>
               {logoutNotice && (
@@ -678,7 +692,7 @@ export function RecordWallView({
                   role="status"
                   className="absolute left-0 top-[42px] px-2.5 py-1.5 rounded-[5px] bg-[#17181c] text-white text-[10px] font-mono whitespace-nowrap shadow-md"
                 >
-                  {isSignedIn ? 'Open Library to manage' : 'Login to manage songs'}
+                  {isSignedIn ? t.manageLibrary : t.loginAddSongs}
                 </div>
               )}
             </div>
@@ -692,7 +706,7 @@ export function RecordWallView({
                   <div className="flex flex-col leading-none">
                     <span className="text-[13px] font-medium tabular-nums">18°C</span>
                     <span className="text-[9.5px] text-soft mt-[3px] whitespace-nowrap">
-                      Little bit cloudy
+                      {t.weatherLabel}
                     </span>
                   </div>
                 </div>
@@ -729,7 +743,7 @@ export function RecordWallView({
                   role="status"
                   className="absolute right-0 top-[42px] px-3 py-2 rounded-[6px] bg-[#17181c] text-white text-[10px] font-mono whitespace-nowrap shadow-md"
                 >
-                  No new notifications
+                  {t.noNotifications}
                 </div>
               )}
             </div>
@@ -752,7 +766,7 @@ export function RecordWallView({
                   : 'bg-transparent text-ink hover:bg-[#17181c]/8'
               }`}
             >
-              Wall
+              {t.wall}
             </button>
             <button
               type="button"
@@ -764,7 +778,7 @@ export function RecordWallView({
                   : 'bg-transparent text-ink hover:bg-[#17181c]/8'
               }`}
             >
-              Shelf
+              {t.shelf}
             </button>
           </div>
 
@@ -788,7 +802,7 @@ export function RecordWallView({
                       : 'text-soft border-transparent hover:text-ink'
                   }`}
                 >
-                  {cat}
+                  {cat === 'All' ? t.all : cat}
                 </button>
               );
             })}
@@ -868,14 +882,14 @@ export function RecordWallView({
             {filteredRecords.length === 0 ? (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-center px-6">
                 <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-soft">
-                  No songs in &ldquo;{activeCategory}&rdquo; yet
+                  {t.noSongsInAlbum(activeCategory === 'All' ? t.all : activeCategory)}
                 </p>
                 <button
                   type="button"
                   onClick={onOpenLibrary}
                   className="lbl lbl-box bg-[#17181c] text-white border-[#17181c] hover:bg-[#0b3fa8] hover:border-[#0b3fa8] transition-colors cursor-pointer"
                 >
-                  + Add Song
+                  {t.addSongBtn}
                 </button>
               </div>
             ) : (
@@ -1081,7 +1095,7 @@ export function RecordWallView({
                     onClick={handleDiscClick}
                     className="lbl lbl-box bg-[#17181c] text-white border-[#17181c] hover:bg-[#17181c]/85 transition-colors cursor-pointer"
                   >
-                    {isThisPlaying ? 'PAUSE' : 'PLAY'}
+                    {isThisPlaying ? t.pause : t.play}
                   </button>
                   {onToggleLike && (
                     <button
@@ -1114,7 +1128,7 @@ export function RecordWallView({
               transition: 'opacity 0.35s cubic-bezier(0.2, 0.8, 0.2, 1)',
             }}
           >
-            Pull a record from the shelf
+            {t.pullRecordHint}
           </div>
         </section>
 

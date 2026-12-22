@@ -25,6 +25,7 @@ export interface StoredSong {
 
 export interface LocalLibraryData {
   email: string;
+  avatar?: string;
   version: 1;
   updatedAt: string;
   albums: StoredAlbum[];
@@ -112,8 +113,16 @@ export function normalizeLibraryData(raw: unknown, email: string): LocalLibraryD
     counts.set(s.albumId, (counts.get(s.albumId) ?? 0) + 1);
   }
 
+  const rawAvatar =
+    typeof obj.avatar === 'string' &&
+    (obj.avatar.startsWith('data:image/') || obj.avatar.startsWith('https://')) &&
+    obj.avatar.length <= 200_000
+      ? obj.avatar
+      : undefined;
+
   return {
     email: cleanEmail,
+    ...(rawAvatar ? { avatar: rawAvatar } : {}),
     version: 1,
     updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : new Date().toISOString(),
     albums: albums.map((a) => ({ ...a, songCount: counts.get(a.id) ?? 0 })),

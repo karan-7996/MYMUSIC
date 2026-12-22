@@ -11,6 +11,7 @@ import {
 import {
   downloadLibraryJson,
   emptyLibraryData,
+  getLibraryStorageKey,
   getSavedActiveEmail,
   getSavedProfiles,
   isValidEmail,
@@ -52,7 +53,9 @@ interface ActionResult {
 
 interface LibraryContextValue {
   userEmail: string | null;
+  userAvatar: string | null;
   savedProfiles: string[];
+  profileAvatars: Record<string, string>;
   hasCustomLibrary: boolean;
   albums: UserAlbum[];
   songs: UserSong[];
@@ -66,6 +69,7 @@ interface LibraryContextValue {
   closeLibrary: () => void;
   loginWithEmail: (email: string) => ActionResult;
   logout: () => void;
+  updateUserAvatar: (avatar: string | null) => ActionResult;
   createAlbum: (name: string) => ActionResult;
   deleteAlbum: (albumId: string) => ActionResult;
   addSong: (input: AddSongInput) => ActionResult;
@@ -121,6 +125,31 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   );
 
   const hasCustomLibrary = Boolean(userEmail && albums.length > 0);
+  const userAvatar = userEmail ? libraryData.avatar ?? null : null;
+
+  const profileAvatars = useMemo<Record<string, string>>(() => {
+    const map: Record<string, string> = {};
+    for (const email of savedProfiles) {
+      if (email === userEmail && userAvatar) {
+        map[email] = userAvatar;
+        continue;
+      }
+      try {
+        const raw = localStorage.getItem(getLibraryStorageKey(email));
+        if (!raw) continue;
+        const parsed = JSON.parse(raw) as { avatar?: unknown };
+        if (
+          typeof parsed.avatar === 'string' &&
+          (parsed.avatar.startsWith('data:image/') || parsed.avatar.startsWith('https://'))
+        ) {
+          map[email] = parsed.avatar;
+        }
+      } catch {
+        // ignore unreadable entries
+      }
+    }
+    return map;
+  }, [savedProfiles, userEmail, userAvatar]);
 
   // Convert email's JSON songs into AlbumRecord[] (or starter 5 before user creates albums)
   const records = useMemo<AlbumRecord[]>(() => {
@@ -169,10 +198,10 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   const loginWithEmail = useCallback((rawEmail: string): ActionResult => {
     const clean = normalizeEmail(rawEmail);
     if (!clean) {
-      return { ok: false, message: 'Apna email likho.' };
+      return { ok: false, message: 'Please enter your email address.' };
     }
     if (!isValidEmail(clean)) {
-      return { ok: false, message: 'Valid email address daalo (e.g. name@gmail.com).' };
+      return { ok: false, message: 'Please enter a valid email (e.g. name@gmail.com).' };
     }
 
     const { data, isNew, profiles } = loadOrCreateLocalLibrary(clean);
@@ -184,8 +213,8 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     return {
       ok: true,
       message: isNew
-        ? `New JSON library created for ${clean}!`
-        : `Welcome back! Loaded JSON for ${clean}.`,
+        ? `Personal JSON library created for ${clean}.`
+        : `Welcome back! Loaded library for ${clean}.`,
     };
   }, []);
 
@@ -197,18 +226,31 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     setLibraryData(empty);
   }, []);
 
+  const updateUserAvatar = useCallback(
+    (avatar: string | null): ActionResult => {
+      if (!userEmail) return { ok: false, message: 'Please sign in with your email first.' };
+      const current = dataRef.current;
+      const next: LocalLibraryData = {
+        ...current,
+        avatar: avatar || undefined,
+      };
+      return commit(next);
+    },
+    [userEmail, commit],
+  );
+
   const createAlbum = useCallback(
     (rawName: string): ActionResult => {
-      if (!userEmail) return { ok: false, message: 'Pehle email se login karo.' };
+      if (!userEmail) return { ok: false, message: 'Please sign in with your email first.' };
       const name = rawName.trim();
-      if (!name) return { ok: false, message: 'Album ka naam likho.' };
+      if (!name) return { ok: false, message: 'Please enter an album name.' };
       if (name.length > ALBUM_NAME_MAX) {
-        return { ok: false, message: `Album naam max ${ALBUM_NAME_MAX} characters ka ho.` };
+        return { ok: false, message: `Album name can be at most ${ALBUM_NAME_MAX} characters.` };
       }
 
       const current = dataRef.current;
       if (current.albums.some((a) => a.name.toLowerCase() === name.toLowerCase())) {
-        return { ok: false, message: `"${name}" album pehle se bana hai.` };
+        return { ok: false, message: `"${name}" already exists.` };
       }
 
       const now = new Date().toISOString();
@@ -227,23 +269,23 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
         albums: [...current.albums, newAlbum],
       });
       if (!res.ok) return res;
-      return { ok: true, message: `"${name}" album created!` };
+      return { ok: true, message: `"${name}" album created.` };
     },
     [userEmail, commit],
   );
 
   const deleteAlbum = useCallback(
     (albumId: string): ActionResult => {
-      if (!userEmail) return { ok: false, message: 'Pehle email se login karo.' };
+      if (!userEmail) return { ok: false, message: 'Please sign in with your email first.' };
       const current = dataRef.current;
       const album = current.albums.find((a) => a.id === albumId);
-      if (!album) return { ok: false, message: 'Album nahi mila.' };
+      if (!album) return { ok: false, message: 'Album not found.' };
 
       const liveCount = current.songs.filter((s) => s.albumId === albumId).length;
       if (liveCount > 0) {
         return {
           ok: false,
-          message: `"${album.name}" delete nahi ho sakta — isme abhi ${liveCount} song(s) hain.`,
+          message: `Cannot delete "${album.name}" while it has ${liveCount} song(s). Remove all songs first.`,
         };
       }
 
@@ -252,36 +294,36 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
         albums: current.albums.filter((a) => a.id !== albumId),
       });
       if (!res.ok) return res;
-      return { ok: true, message: `"${album.name}" delete ho gaya.` };
+      return { ok: true, message: `"${album.name}" deleted.` };
     },
     [userEmail, commit],
   );
 
   const addSong = useCallback(
     (input: AddSongInput): ActionResult => {
-      if (!userEmail) return { ok: false, message: 'Pehle email se login karo.' };
+      if (!userEmail) return { ok: false, message: 'Please sign in with your email first.' };
 
       const youtubeId = extractYoutubeId(input.youtubeUrl);
       if (!youtubeId) {
-        return { ok: false, message: 'Valid YouTube link daalo (watch, youtu.be, ya shorts).' };
+        return { ok: false, message: 'Please enter a valid YouTube link (watch, youtu.be, or shorts).' };
       }
 
       const title = input.title.trim();
-      if (!title) return { ok: false, message: 'Song ka title likho.' };
+      if (!title) return { ok: false, message: 'Please enter a song title.' };
       if (title.length > SONG_TITLE_MAX) {
-        return { ok: false, message: `Title max ${SONG_TITLE_MAX} characters ka ho.` };
+        return { ok: false, message: `Title can be at most ${SONG_TITLE_MAX} characters.` };
       }
 
       const current = dataRef.current;
       const album = current.albums.find((a) => a.id === input.albumId);
-      if (!album) return { ok: false, message: 'Pehle ek album select ya create karo.' };
+      if (!album) return { ok: false, message: 'Please select or create an album first.' };
 
       // Strict duplicate YouTube link blocking across all albums
       const existingSong = current.songs.find((s) => s.youtubeId === youtubeId);
       if (existingSong) {
         return {
           ok: false,
-          message: `Same YouTube link pehle se "${existingSong.albumName}" me added hai!`,
+          message: `Duplicate link blocked — already saved in "${existingSong.albumName}".`,
         };
       }
 
@@ -311,7 +353,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
 
   const removeSong = useCallback(
     (song: UserSong): ActionResult => {
-      if (!userEmail) return { ok: false, message: 'Pehle email se login karo.' };
+      if (!userEmail) return { ok: false, message: 'Please sign in with your email first.' };
       const current = dataRef.current;
       const res = commit({
         ...current,
@@ -325,11 +367,11 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
 
   const toggleLikeSong = useCallback(
     (songId: string): ActionResult => {
-      if (!userEmail) return { ok: false, message: 'Like save karne ke liye email se login karo.' };
+      if (!userEmail) return { ok: false, message: 'Sign in with your email to save likes.' };
       const current = dataRef.current;
       const target = current.songs.find((s) => s.id === songId || s.youtubeId === songId);
       if (!target) {
-        return { ok: false, message: 'Pehle starter songs load karo ya naya song add karo.' };
+        return { ok: false, message: 'Load the starter songs or add a song first.' };
       }
       const now = new Date().toISOString();
       const nextSongs = current.songs.map((s) =>
@@ -341,7 +383,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   );
 
   const importStarterLibrary = useCallback((): ActionResult => {
-    if (!userEmail) return { ok: false, message: 'Pehle email se login karo.' };
+    if (!userEmail) return { ok: false, message: 'Please sign in with your email first.' };
     const current = dataRef.current;
     if (current.albums.length > 0) {
       return { ok: false, message: 'Library already has albums.' };
@@ -373,20 +415,21 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
 
     const res = commit({
       email: userEmail,
+      ...(current.avatar ? { avatar: current.avatar } : {}),
       version: 1,
       updatedAt: now,
       albums: starterAlbums,
       songs: starterSongs,
     });
     if (!res.ok) return res;
-    return { ok: true, message: 'Starter 2 albums aur 5 songs aapke JSON me save ho gaye!' };
+    return { ok: true, message: 'Loaded 2 starter albums and 5 songs into your library.' };
   }, [userEmail, commit]);
 
   const exportJson = useCallback((): ActionResult => {
-    if (!userEmail) return { ok: false, message: 'Pehle email se login karo.' };
+    if (!userEmail) return { ok: false, message: 'Please sign in with your email first.' };
     try {
       downloadLibraryJson(dataRef.current);
-      return { ok: true, message: 'JSON backup downloaded!' };
+      return { ok: true, message: 'JSON backup downloaded.' };
     } catch {
       return { ok: false, message: 'Export failed.' };
     }
@@ -394,7 +437,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
 
   const importJson = useCallback(
     (jsonText: string): ActionResult => {
-      if (!userEmail) return { ok: false, message: 'Pehle email se login karo.' };
+      if (!userEmail) return { ok: false, message: 'Please sign in with your email first.' };
       try {
         const parsed = JSON.parse(jsonText);
         const normalized = normalizeLibraryData(parsed, userEmail);
@@ -414,7 +457,9 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   const value = useMemo<LibraryContextValue>(
     () => ({
       userEmail,
+      userAvatar,
       savedProfiles,
+      profileAvatars,
       hasCustomLibrary,
       albums,
       songs,
@@ -426,6 +471,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       closeLibrary,
       loginWithEmail,
       logout,
+      updateUserAvatar,
       createAlbum,
       deleteAlbum,
       addSong,
@@ -437,7 +483,9 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     }),
     [
       userEmail,
+      userAvatar,
       savedProfiles,
+      profileAvatars,
       hasCustomLibrary,
       albums,
       songs,
@@ -449,6 +497,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       closeLibrary,
       loginWithEmail,
       logout,
+      updateUserAvatar,
       createAlbum,
       deleteAlbum,
       addSong,

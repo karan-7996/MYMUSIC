@@ -5,6 +5,7 @@ import { BottomPlayerBar } from './components/BottomPlayerBar';
 import { LibraryModal } from './components/LibraryModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LibraryProvider, useLibrary } from './context/LibraryContext';
+import { LanguageProvider, useLanguage } from './context/LanguageContext';
 import { youtubeAudio } from './audio/youtubePlayer';
 import type { AlbumRecord, RecordCategory } from './data/records';
 import { BOOK_SPRITE_IDS, type AlbumBook } from './data/albums';
@@ -36,12 +37,14 @@ function rectToInset(rect: DOMRect | null): { clipPath: string; origin: string }
 function AppShell() {
   const {
     userEmail,
+    userAvatar,
     hasCustomLibrary,
     records,
     categories,
     openLibrary,
     toggleLikeSong,
   } = useLibrary();
+  const { t } = useLanguage();
 
   const isSignedIn = Boolean(userEmail);
   const displayName = userEmail ? userEmail.split('@')[0] : null;
@@ -345,12 +348,12 @@ function AppShell() {
         id: name,
         spriteId: BOOK_SPRITE_IDS[idx % BOOK_SPRITE_IDS.length],
         title: name,
-        subtitle: `${count} ${count === 1 ? 'Song' : 'Songs'}`,
-        meta: preview || 'Empty album — add songs in Library',
+        subtitle: `${count} ${count === 1 ? t.songSingular : t.songPlural}`,
+        meta: preview || t.emptyAlbumMeta,
         wallCategory: name,
       };
     });
-  }, [categories, records]);
+  }, [categories, records, t]);
 
   const totalAlbums = shelfAlbums.length;
 
@@ -388,7 +391,8 @@ function AppShell() {
           isPlaying={isPlaying}
           isSignedIn={isSignedIn}
           userName={displayName}
-          userPhoto={null}
+          userEmail={userEmail}
+          userPhoto={userAvatar}
           onPlayRecord={handlePlayRecord}
           onTogglePlayRecord={handleTogglePlayRecord}
           onToggleLike={hasCustomLibrary ? handleLikeSong : undefined}
@@ -428,9 +432,11 @@ function AppShell() {
 export default function App() {
   return (
     <ErrorBoundary>
-      <LibraryProvider>
-        <AppShell />
-      </LibraryProvider>
+      <LanguageProvider>
+        <LibraryProvider>
+          <AppShell />
+        </LibraryProvider>
+      </LanguageProvider>
     </ErrorBoundary>
   );
 }

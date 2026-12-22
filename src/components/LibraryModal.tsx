@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { Download, FileJson, Heart, Lock, Play, Plus, Trash2, Upload, X } from 'lucide-react';
+import { Camera, Download, FileJson, Heart, Lock, Play, Plus, Trash2, Upload, X } from 'lucide-react';
 import { useLibrary, type UserAlbum, type UserSong } from '../context/LibraryContext';
+import { useLanguage } from '../context/LanguageContext';
+import { LanguageSwitch } from './LanguageSwitch';
+import { UserAvatar, resizeImageToAvatarDataUrl } from './UserAvatar';
 import { ALBUM_NAME_MAX, SONG_TITLE_MAX, extractYoutubeId } from '../utils/youtube';
 import type { AlbumRecord } from '../data/records';
 
@@ -23,7 +26,9 @@ export function LibraryModal({
 }: LibraryModalProps) {
   const {
     userEmail,
+    userAvatar,
     savedProfiles,
+    profileAvatars,
     albums,
     songs,
     records,
@@ -32,6 +37,7 @@ export function LibraryModal({
     closeLibrary,
     loginWithEmail,
     logout,
+    updateUserAvatar,
     createAlbum,
     deleteAlbum,
     addSong,
@@ -41,6 +47,7 @@ export function LibraryModal({
     exportJson,
     importJson,
   } = useLibrary();
+  const { t } = useLanguage();
 
   const [tab, setTab] = useState<DrawerTab>('add');
   const [emailInput, setEmailInput] = useState('');
@@ -52,6 +59,7 @@ export function LibraryModal({
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (albums.length === 0) {
@@ -209,6 +217,33 @@ export function LibraryModal({
     }
   };
 
+  const handleAvatarFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const dataUrl = await resizeImageToAvatarDataUrl(file);
+      const res = updateUserAvatar(dataUrl);
+      setFeedback({
+        type: res.ok ? 'ok' : 'err',
+        text: res.ok ? t.photoUpdated : res.message ?? 'Could not save photo.',
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Could not read image file.',
+      });
+    }
+  };
+
+  const handleRemoveAvatar = () => {
+    const res = updateUserAvatar(null);
+    setFeedback({
+      type: res.ok ? 'ok' : 'err',
+      text: res.ok ? t.photoRemoved : res.message ?? 'Could not remove photo.',
+    });
+  };
+
   const displayName = userEmail ? userEmail.split('@')[0] : '';
 
   return (
@@ -225,24 +260,27 @@ export function LibraryModal({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#17181c]/14 shrink-0">
-          <div>
+        <div className="flex items-center justify-between gap-2 px-6 py-4 border-b border-[#17181c]/14 shrink-0">
+          <div className="min-w-0">
             <p className="font-mono text-[9.5px] uppercase tracking-[0.16em] text-[#0b3fa8] flex items-center gap-1.5">
-              <FileJson size={11} />
-              <span>PERSONAL JSON LIBRARY</span>
+              <FileJson size={11} className="shrink-0" />
+              <span className="truncate">{t.personalLibraryTag}</span>
             </p>
-            <h2 className="font-hero-serif text-[23px] leading-tight mt-0.5">
-              Albums &amp; Songs
+            <h2 className="font-hero-serif text-[23px] leading-tight mt-0.5 truncate">
+              {t.albumsAndSongs}
             </h2>
           </div>
-          <button
-            type="button"
-            aria-label="Close library drawer"
-            onClick={closeLibrary}
-            className="w-8 h-8 flex items-center justify-center rounded-[4px] border border-[#17181c]/18 text-[#17181c] hover:bg-[#17181c] hover:text-white transition-colors cursor-pointer"
-          >
-            <X size={15} />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <LanguageSwitch compact />
+            <button
+              type="button"
+              aria-label="Close library drawer"
+              onClick={closeLibrary}
+              className="w-8 h-8 flex items-center justify-center rounded-[4px] border border-[#17181c]/18 text-[#17181c] hover:bg-[#17181c] hover:text-white transition-colors cursor-pointer"
+            >
+              <X size={15} />
+            </button>
+          </div>
         </div>
 
         {/* Simple Email Login (No Auth Popup / No Errors) */}
@@ -250,13 +288,13 @@ export function LibraryModal({
           <div className="flex-1 flex flex-col justify-center px-7 py-10">
             <div className="border border-[#17181c]/16 bg-[#fbfaf7] p-6 rounded-[4px]">
               <p className="font-mono text-[9.5px] uppercase tracking-[0.15em] text-[#0b3fa8] mb-2">
-                LOGIN WITH EMAIL
+                {t.loginWithEmail}
               </p>
               <h3 className="font-hero-serif text-[26px] leading-[1.12] mb-2.5">
-                Enter your email to start
+                {t.enterEmailHeading}
               </h3>
               <p className="text-[12.5px] leading-relaxed text-[#17181c]/70 mb-5">
-                No password or login popup needed. A personal JSON file is created automatically for your email so you can make your own albums, add YouTube songs, and save likes.
+                {t.emailHelperText}
               </p>
 
               <form onSubmit={handleEmailLogin} className="space-y-3">
@@ -273,7 +311,7 @@ export function LibraryModal({
                   type="submit"
                   className="w-full py-2.5 px-4 rounded-[3px] bg-[#17181c] text-white font-mono text-[10.5px] uppercase tracking-[0.12em] hover:bg-[#0b3fa8] transition-colors cursor-pointer"
                 >
-                  Continue
+                  {t.continueBtn}
                 </button>
               </form>
 
@@ -291,7 +329,7 @@ export function LibraryModal({
               {savedProfiles.length > 0 && (
                 <div className="mt-5 pt-4 border-t border-[#17181c]/12">
                   <p className="font-mono text-[9px] uppercase tracking-[0.12em] text-[#17181c]/50 mb-2">
-                    Saved on this device
+                    {t.savedOnDevice}
                   </p>
                   <div className="flex flex-wrap gap-1.5">
                     {savedProfiles.map((email) => (
@@ -299,9 +337,14 @@ export function LibraryModal({
                         key={email}
                         type="button"
                         onClick={() => handleQuickProfile(email)}
-                        className="px-2.5 py-1 bg-[#edebe6] border border-[#17181c]/16 rounded-[3px] text-[11px] font-mono text-[#17181c] hover:bg-[#17181c] hover:text-white transition-colors cursor-pointer truncate max-w-full"
+                        className="inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 bg-[#edebe6] border border-[#17181c]/16 rounded-full text-[11px] font-mono text-[#17181c] hover:bg-[#17181c] hover:text-white transition-colors cursor-pointer truncate max-w-full"
                       >
-                        {email}
+                        <UserAvatar
+                          email={email}
+                          customAvatar={profileAvatars[email]}
+                          size={18}
+                        />
+                        <span className="truncate">{email}</span>
                       </button>
                     ))}
                   </div>
@@ -314,13 +357,47 @@ export function LibraryModal({
             {/* Active Email Bar with Export / Import JSON */}
             <div className="flex items-center justify-between gap-2 px-6 py-3 bg-[#edebe6]/80 border-b border-[#17181c]/12 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-7 h-7 rounded-full bg-[#17181c] text-white text-[11px] font-semibold flex items-center justify-center shrink-0">
-                  {displayName[0]?.toUpperCase() || 'U'}
-                </div>
+                <input
+                  ref={avatarInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleAvatarFile}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => avatarInputRef.current?.click()}
+                  title={t.changePhoto}
+                  aria-label={t.changePhoto}
+                  className="relative group rounded-full shrink-0 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#0b3fa8]"
+                >
+                  <UserAvatar
+                    email={userEmail}
+                    customAvatar={userAvatar}
+                    name={displayName}
+                    size={34}
+                  />
+                  <span className="absolute inset-0 rounded-full bg-black/45 opacity-0 group-hover:opacity-100 flex items-center justify-center text-white transition-opacity">
+                    <Camera size={13} />
+                  </span>
+                </button>
                 <div className="min-w-0">
-                  <div className="text-[12px] font-semibold truncate">{displayName}</div>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-[12px] font-semibold truncate">{displayName}</span>
+                    {userAvatar && (
+                      <button
+                        type="button"
+                        onClick={handleRemoveAvatar}
+                        title={t.removePhoto}
+                        aria-label={t.removePhoto}
+                        className="text-[9px] font-mono text-[#8f241f] hover:underline shrink-0 cursor-pointer"
+                      >
+                        {t.removePhoto}
+                      </button>
+                    )}
+                  </div>
                   <div className="font-mono text-[9px] text-[#17181c]/55 truncate">
-                    {userEmail} · JSON active
+                    {userEmail} · {t.jsonActive}
                   </div>
                 </div>
               </div>
@@ -355,7 +432,7 @@ export function LibraryModal({
                   onClick={logout}
                   className="font-mono text-[9.5px] uppercase tracking-[0.1em] px-2.5 py-1 border border-[#17181c]/22 rounded-[3px] hover:bg-[#17181c] hover:text-white transition-colors cursor-pointer"
                 >
-                  Switch
+                  {t.switchAccount}
                 </button>
               </div>
             </div>
@@ -364,9 +441,9 @@ export function LibraryModal({
             <div className="grid grid-cols-3 border-b border-[#17181c]/14 shrink-0 bg-[#f4f2ed]">
               {(
                 [
-                  { id: 'add', label: 'Add Song' },
-                  { id: 'albums', label: `Albums (${albums.length})` },
-                  { id: 'songs', label: `Songs (${songs.length})` },
+                  { id: 'add', label: t.tabAddSong },
+                  { id: 'albums', label: `${t.tabAlbums} (${albums.length})` },
+                  { id: 'songs', label: `${t.tabSongs} (${songs.length})` },
                 ] as Array<{ id: DrawerTab; label: string }>
               ).map((item) => {
                 const active = tab === item.id;
@@ -407,17 +484,17 @@ export function LibraryModal({
               {albums.length === 0 && (
                 <div className="border border-[#0b3fa8]/25 bg-[#edf1f9] p-4 rounded-[4px]">
                   <p className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-[#0b3fa8] mb-1">
-                    Quick Start
+                    {t.quickStart}
                   </p>
                   <p className="text-[12px] text-[#17181c]/75 mb-3">
-                    Your JSON file is ready! Load the 2 starter albums (<strong>Lover</strong> &amp; <strong>Second</strong>) with 5 songs, or create your own album first.
+                    {t.starterBannerText}
                   </p>
                   <button
                     type="button"
                     onClick={handleImportStarter}
                     className="px-3 py-1.5 bg-[#0b3fa8] text-white font-mono text-[9.5px] uppercase tracking-[0.1em] rounded-[3px] hover:opacity-90 transition-opacity cursor-pointer"
                   >
-                    Load 5 Starter Songs
+                    {t.loadStarterBtn}
                   </button>
                 </div>
               )}
@@ -427,7 +504,7 @@ export function LibraryModal({
                 <form onSubmit={handleAddSong} className="space-y-4">
                   <div>
                     <label className="block font-mono text-[9.5px] uppercase tracking-[0.12em] text-[#17181c]/65 mb-1.5">
-                      YouTube Link
+                      {t.youtubeLinkLabel}
                     </label>
                     <input
                       type="text"
@@ -439,12 +516,12 @@ export function LibraryModal({
                     />
                     {youtubeUrl.trim() && !parsedYoutubeId && (
                       <p className="mt-1.5 text-[11px] text-[#8f241f]">
-                        Valid YouTube URL daalo (watch, youtu.be, shorts, ya embed).
+                        {t.invalidYoutubeUrl}
                       </p>
                     )}
                     {duplicateSong && (
                       <p className="mt-1.5 text-[11px] font-medium text-[#8f241f]">
-                        Ye link pehle se &ldquo;{duplicateSong.albumName}&rdquo; ({duplicateSong.title}) me added hai — duplicate allowed nahi hai.
+                        {t.duplicateLinkMsg(duplicateSong.albumName, duplicateSong.title)}
                       </p>
                     )}
                     {parsedYoutubeId && !duplicateSong && (
@@ -456,10 +533,10 @@ export function LibraryModal({
                         />
                         <div className="min-w-0">
                           <div className="font-mono text-[9px] uppercase tracking-[0.1em] text-[#2c6e6a]">
-                            Ready · ID {parsedYoutubeId}
+                            {t.readyId(parsedYoutubeId)}
                           </div>
                           <div className="text-[11px] text-[#17181c]/65 truncate">
-                            Unique link verified
+                            {t.uniqueLinkVerified}
                           </div>
                         </div>
                       </div>
@@ -468,14 +545,14 @@ export function LibraryModal({
 
                   <div>
                     <label className="block font-mono text-[9.5px] uppercase tracking-[0.12em] text-[#17181c]/65 mb-1.5">
-                      Song Title
+                      {t.songTitleLabel}
                     </label>
                     <input
                       type="text"
                       value={songTitle}
                       maxLength={SONG_TITLE_MAX}
                       onChange={(e) => setSongTitle(e.target.value)}
-                      placeholder="e.g. कहते हैं हनुमान"
+                      placeholder={t.songTitlePlaceholder}
                       className="w-full px-3 py-2 text-[12.5px] bg-[#fbfaf7] border border-[#17181c]/22 rounded-[3px] focus:outline-none focus:border-[#0b3fa8]"
                       required
                     />
@@ -484,19 +561,19 @@ export function LibraryModal({
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
                       <label className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-[#17181c]/65">
-                        Album
+                        {t.albumLabel}
                       </label>
                       <button
                         type="button"
                         onClick={() => setTab('albums')}
                         className="font-mono text-[9px] uppercase tracking-[0.08em] text-[#0b3fa8] hover:underline cursor-pointer"
                       >
-                        + Create Album
+                        {t.createAlbumInline}
                       </button>
                     </div>
                     {albums.length === 0 ? (
                       <p className="text-[11.5px] text-[#17181c]/60 py-2">
-                        Pehle <strong>Albums</strong> tab me jaakar ek album banao.
+                        {t.createAlbumFirstHint}
                       </p>
                     ) : (
                       <select
@@ -524,7 +601,7 @@ export function LibraryModal({
                     className="w-full py-2.5 px-4 flex items-center justify-center gap-2 rounded-[3px] bg-[#17181c] text-white font-mono text-[10px] uppercase tracking-[0.12em] hover:bg-[#0b3fa8] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     <Plus size={13} />
-                    Add Song to Album
+                    {t.addSongToAlbumBtn}
                   </button>
                 </form>
               )}
@@ -538,7 +615,7 @@ export function LibraryModal({
                       value={albumNameInput}
                       maxLength={ALBUM_NAME_MAX}
                       onChange={(e) => setAlbumNameInput(e.target.value)}
-                      placeholder="New album name (e.g. Bhajan, Pop)"
+                      placeholder={t.newAlbumPlaceholder}
                       className="flex-1 px-3 py-2 text-[12.5px] bg-[#fbfaf7] border border-[#17181c]/22 rounded-[3px] focus:outline-none focus:border-[#0b3fa8]"
                       required
                     />
@@ -547,14 +624,14 @@ export function LibraryModal({
                       disabled={!albumNameInput.trim()}
                       className="px-4 py-2 bg-[#17181c] text-white font-mono text-[9.5px] uppercase tracking-[0.1em] rounded-[3px] hover:bg-[#0b3fa8] transition-colors cursor-pointer disabled:opacity-40 shrink-0"
                     >
-                      Create
+                      {t.create}
                     </button>
                   </form>
 
                   <div className="space-y-2">
                     {albums.length === 0 ? (
                       <p className="text-[12px] text-[#17181c]/55 py-4 text-center">
-                        Abhi koi album nahi hai. Upar naya album create karo.
+                        {t.noAlbumsHint}
                       </p>
                     ) : (
                       albums.map((album) => {
@@ -576,7 +653,7 @@ export function LibraryModal({
                                   {album.name}
                                 </div>
                                 <div className="font-mono text-[9px] uppercase tracking-[0.08em] text-[#17181c]/55">
-                                  {liveCount} {liveCount === 1 ? 'song' : 'songs'}
+                                  {liveCount} {liveCount === 1 ? t.songSingular : t.songPlural}
                                 </div>
                               </div>
                             </div>
@@ -590,20 +667,20 @@ export function LibraryModal({
                                 }}
                                 className="px-2.5 py-1 border border-[#17181c]/20 rounded-[3px] font-mono text-[9px] uppercase tracking-[0.08em] hover:bg-[#17181c] hover:text-white transition-colors cursor-pointer"
                               >
-                                Open
+                                {t.open}
                               </button>
                               <button
                                 type="button"
                                 disabled={!canDelete}
                                 title={
                                   canDelete
-                                    ? `Delete "${album.name}"`
-                                    : `Delete blocked: remove all ${liveCount} song(s) first`
+                                    ? `${t.delete} "${album.name}"`
+                                    : t.emptyAlbumLockHint
                                 }
                                 aria-label={
                                   canDelete
-                                    ? `Delete empty album ${album.name}`
-                                    : `Cannot delete ${album.name} because it contains ${liveCount} songs`
+                                    ? `${t.delete} ${album.name}`
+                                    : `${album.name} (${liveCount})`
                                 }
                                 onClick={() => setPendingConfirm({ kind: 'album', album })}
                                 className={`w-7 h-7 flex items-center justify-center rounded-[3px] border transition-colors ${
@@ -622,7 +699,7 @@ export function LibraryModal({
                   </div>
                   {albums.some((a) => a.songCount > 0) && (
                     <p className="font-mono text-[9px] uppercase tracking-[0.08em] text-[#17181c]/50">
-                      Lock icon = album khali hone par hi delete hoga.
+                      {t.emptyAlbumLockHint}
                     </p>
                   )}
                 </div>
@@ -641,7 +718,7 @@ export function LibraryModal({
                           : 'bg-transparent text-[#17181c]/70 border-[#17181c]/20 hover:text-[#17181c]'
                       }`}
                     >
-                      All ({songs.length})
+                      {t.all} ({songs.length})
                     </button>
                     <button
                       type="button"
@@ -652,7 +729,7 @@ export function LibraryModal({
                           : 'bg-transparent text-[#17181c]/70 border-[#17181c]/20 hover:text-[#17181c]'
                       }`}
                     >
-                      Liked ({likedCount})
+                      {t.liked} ({likedCount})
                     </button>
                     {albums.map((a) => (
                       <button
@@ -673,7 +750,7 @@ export function LibraryModal({
                   <div className="space-y-2">
                     {visibleSongs.length === 0 ? (
                       <p className="text-[12px] text-[#17181c]/55 py-6 text-center">
-                        Is filter me koi song nahi hai.
+                        {t.noSongsInFilter}
                       </p>
                     ) : (
                       visibleSongs.map((song) => {
@@ -756,17 +833,17 @@ export function LibraryModal({
               onClick={(e) => e.stopPropagation()}
             >
               <p className="font-mono text-[9px] uppercase tracking-[0.14em] text-[#8f241f] mb-1.5">
-                Confirm Delete
+                {t.confirmDeleteTag}
               </p>
               <h3 className="font-hero-serif text-[20px] leading-snug mb-2">
                 {pendingConfirm.kind === 'album'
-                  ? `Delete album "${pendingConfirm.album.name}"?`
-                  : `Remove "${pendingConfirm.song.title}"?`}
+                  ? t.confirmDeleteAlbum(pendingConfirm.album.name)
+                  : t.confirmDeleteSong(pendingConfirm.song.title)}
               </h3>
               <p className="text-[12px] leading-relaxed text-[#17181c]/70 mb-5">
                 {pendingConfirm.kind === 'album'
-                  ? 'This empty album will be removed from your JSON library.'
-                  : `This song will be removed from "${pendingConfirm.song.albumName}".`}
+                  ? t.confirmDeleteAlbumDesc
+                  : t.confirmDeleteSongDesc(pendingConfirm.song.albumName)}
               </p>
               <div className="flex items-center justify-end gap-2">
                 <button
@@ -774,14 +851,14 @@ export function LibraryModal({
                   onClick={() => setPendingConfirm(null)}
                   className="px-3.5 py-1.5 border border-[#17181c]/22 rounded-[3px] font-mono text-[9.5px] uppercase tracking-[0.1em] hover:bg-[#17181c]/8 transition-colors cursor-pointer"
                 >
-                  Cancel
+                  {t.cancel}
                 </button>
                 <button
                   type="button"
                   onClick={handleConfirmDelete}
                   className="px-3.5 py-1.5 bg-[#8f241f] text-white rounded-[3px] font-mono text-[9.5px] uppercase tracking-[0.1em] hover:opacity-90 transition-opacity cursor-pointer"
                 >
-                  Delete
+                  {t.delete}
                 </button>
               </div>
             </div>

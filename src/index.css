@@ -7,7 +7,7 @@
   --cream: #f6f3ec;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-unfold: cubic-bezier(0.3, 0.7, 0.2, 1);
-  --font-ui: "Manrope", "Noto Sans Devanagari", "Helvetica Neue", Arial, sans-serif;
+  --font-ui: "Manrope", "Noto Sans Gujarati", "Noto Sans Devanagari", "Helvetica Neue", Arial, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
 
   /* 3D Album Shelf Hero Tokens */
@@ -17,9 +17,9 @@
   --muted: #6d6a63;
   --cobalt: #1f3fb0;
   --rule: rgba(20, 20, 20, 0.9);
-  --font-sans-hero: "Inter Tight", "Noto Sans JP", "Noto Sans Devanagari", system-ui, sans-serif;
-  --font-serif-hero: "Newsreader", Georgia, serif;
-  --font-logo-sc: "Noto Serif SC", "Noto Sans Devanagari", Georgia, serif;
+  --font-sans-hero: "Inter Tight", "Noto Sans Gujarati", "Noto Sans Devanagari", system-ui, sans-serif;
+  --font-serif-hero: "Newsreader", "Noto Sans Gujarati", "Noto Sans Devanagari", Georgia, serif;
+  --font-logo-sc: "Newsreader", "Noto Sans Gujarati", "Noto Sans Devanagari", Georgia, serif;
   --H: min(46vh, 31vw);
 }
 
@@ -45,6 +45,13 @@
     -webkit-user-select: none;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  input,
+  textarea,
+  select {
+    user-select: text;
+    -webkit-user-select: text;
   }
 }
 
