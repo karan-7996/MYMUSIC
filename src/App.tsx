@@ -35,16 +35,16 @@ function rectToInset(rect: DOMRect | null): { clipPath: string; origin: string }
 
 function AppShell() {
   const {
-    user,
-    needsDriveReconnect,
-    hasCloudLibrary,
+    userEmail,
+    hasCustomLibrary,
     records,
     categories,
     openLibrary,
     toggleLikeSong,
   } = useLibrary();
 
-  const isDriveConnected = Boolean(user && !needsDriveReconnect);
+  const isSignedIn = Boolean(userEmail);
+  const displayName = userEmail ? userEmail.split('@')[0] : null;
 
   const [isWallOpen, setIsWallOpen] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<'All' | RecordCategory>('Lover');
@@ -363,7 +363,7 @@ function AppShell() {
         hasBottomPlayer={Boolean(syncedNowPlaying)}
         totalSongs={records.length}
         totalAlbums={totalAlbums}
-        isSignedIn={isDriveConnected}
+        isSignedIn={isSignedIn}
         onOpenLibrary={openLibrary}
         onOpenAlbum={handleOpenAlbum}
         getActiveCoverRectRef={getActiveCoverRectRef}
@@ -386,12 +386,12 @@ function AppShell() {
           isActive={isWallOpen}
           nowPlaying={syncedNowPlaying}
           isPlaying={isPlaying}
-          isSignedIn={isDriveConnected}
-          userName={user?.displayName}
-          userPhoto={user?.photoURL}
+          isSignedIn={isSignedIn}
+          userName={displayName}
+          userPhoto={null}
           onPlayRecord={handlePlayRecord}
           onTogglePlayRecord={handleTogglePlayRecord}
-          onToggleLike={hasCloudLibrary ? handleLikeSong : undefined}
+          onToggleLike={hasCustomLibrary ? handleLikeSong : undefined}
           onOpenLibrary={openLibrary}
           onBack={handleCloseWall}
         />
@@ -404,7 +404,7 @@ function AppShell() {
         ytError={ytError}
         isLiked={Boolean(syncedNowPlaying?.liked)}
         onToggleLike={
-          hasCloudLibrary && syncedNowPlaying
+          hasCustomLibrary && syncedNowPlaying
             ? () => handleLikeSong(syncedNowPlaying.youtubeId)
             : undefined
         }

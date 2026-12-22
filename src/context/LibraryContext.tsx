@@ -8,23 +8,21 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import type { User } from 'firebase/auth';
 import {
-  clearAccessToken,
-  getAccessToken,
-  googleSignIn,
-  initAuth,
-  logoutAuth,
-} from '../firebase';
-import {
-  DriveAuthError,
+  downloadLibraryJson,
   emptyLibraryData,
-  loadDriveLibrary,
-  saveDriveLibrary,
-  type DriveLibraryData,
+  getSavedActiveEmail,
+  getSavedProfiles,
+  isValidEmail,
+  loadOrCreateLocalLibrary,
+  normalizeEmail,
+  normalizeLibraryData,
+  saveLocalLibrary,
+  setSavedActiveEmail,
+  type LocalLibraryData,
   type StoredAlbum,
   type StoredSong,
-} from '../services/driveLibrary';
+} from '../services/localLibrary';
 import { SHELF_RECORDS, type AlbumRecord } from '../data/records';
 import {
   ALBUM_NAME_MAX,
@@ -53,16 +51,12 @@ interface ActionResult {
 }
 
 interface LibraryContextValue {
-  user: User | null;
-  authReady: boolean;
-  needsDriveReconnect: boolean;
-  libraryLoading: boolean;
-  isSyncing: boolean;
-  driveError: string | null;
-  hasCloudLibrary: boolean;
-  cloudAlbums: UserAlbum[];
-  cloudSongs: UserSong[];
-  /** Records currently displayed in the app (Drive if connected & has albums, else starter 5) */
+  userEmail: string | null;
+  savedProfiles: string[];
+  hasCustomLibrary: boolean;
+  albums: UserAlbum[];
+  songs: UserSong[];
+  /** Records currently displayed in the app (user's JSON if it has albums, else starter 5) */
   records: AlbumRecord[];
   /** Category filter tabs (['All', ...albumNames]) */
   categories: string[];
@@ -70,128 +64,68 @@ interface LibraryContextValue {
   isLibraryOpen: boolean;
   openLibrary: () => void;
   closeLibrary: () => void;
-  signInWithGoogle: () => Promise<ActionResult>;
-  logout: () => Promise<void>;
-  retryLoadDrive: () => Promise<void>;
-  createAlbum: (name: string) => Promise<ActionResult>;
-  deleteAlbum: (albumId: string) => Promise<ActionResult>;
-  addSong: (input: AddSongInput) => Promise<ActionResult>;
-  removeSong: (song: UserSong) => Promise<ActionResult>;
-  toggleLikeSong: (songId: string) => Promise<ActionResult>;
-  importStarterLibrary: () => Promise<ActionResult>;
+  loginWithEmail: (email: string) => ActionResult;
+  logout: () => void;
+  createAlbum: (name: string) => ActionResult;
+  deleteAlbum: (albumId: string) => ActionResult;
+  addSong: (input: AddSongInput) => ActionResult;
+  removeSong: (song: UserSong) => ActionResult;
+  toggleLikeSong: (songId: string) => ActionResult;
+  importStarterLibrary: () => ActionResult;
+  exportJson: () => ActionResult;
+  importJson: (jsonText: string) => ActionResult;
 }
 
 const LibraryContext = createContext<LibraryContextValue | null>(null);
 
 export function LibraryProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(false);
-  const [needsDriveReconnect, setNeedsDriveReconnect] = useState(false);
-  const [libraryLoading, setLibraryLoading] = useState(false);
-  const [isSyncing, setIsSyncing] = useState(false);
-  const [driveError, setDriveError] = useState<string | null>(null);
-  const [libraryData, setLibraryData] = useState<DriveLibraryData>(emptyLibraryData());
+  const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [savedProfiles, setSavedProfiles] = useState<string[]>([]);
+  const [libraryData, setLibraryData] = useState<LocalLibraryData>(emptyLibraryData(''));
   const [isLibraryOpen, setIsLibraryOpen] = useState(false);
 
-  const fileIdRef = useRef<string | null>(null);
-  const dataRef = useRef<DriveLibraryData>(libraryData);
+  const dataRef = useRef<LocalLibraryData>(libraryData);
   dataRef.current = libraryData;
 
-  const fetchFromDrive = useCallback(async (token: string) => {
-    setLibraryLoading(true);
-    setDriveError(null);
-    try {
-      const { fileId, data } = await loadDriveLibrary(token);
-      fileIdRef.current = fileId;
+  // Restore last logged-in email automatically on load
+  useEffect(() => {
+    setSavedProfiles(getSavedProfiles());
+    const lastEmail = getSavedActiveEmail();
+    if (lastEmail) {
+      const { data, profiles } = loadOrCreateLocalLibrary(lastEmail);
+      setUserEmail(lastEmail);
+      setSavedProfiles(profiles);
       setLibraryData(data);
-      setNeedsDriveReconnect(false);
-    } catch (err) {
-      if (err instanceof DriveAuthError) {
-        clearAccessToken();
-        setNeedsDriveReconnect(true);
-        setDriveError(err.message);
-      } else {
-        setDriveError(err instanceof Error ? err.message : 'Could not load Google Drive library.');
-      }
-    } finally {
-      setLibraryLoading(false);
     }
   }, []);
 
-  // Track Firebase Auth readiness & in-memory token state
-  useEffect(() => {
-    const unsub = initAuth((nextUser, token) => {
-      setUser(nextUser);
-      setAuthReady(true);
-      if (!nextUser) {
-        fileIdRef.current = null;
-        setLibraryData(emptyLibraryData());
-        setNeedsDriveReconnect(false);
-        setDriveError(null);
-        setLibraryLoading(false);
-      } else if (token) {
-        setNeedsDriveReconnect(false);
-        void fetchFromDrive(token);
-      } else {
-        // Reloaded session: Firebase user exists, in-memory Drive token needs fresh consent
-        setNeedsDriveReconnect(true);
-        setLibraryLoading(false);
-      }
-    });
-    return unsub;
-  }, [fetchFromDrive]);
+  const commit = useCallback((nextData: LocalLibraryData): ActionResult => {
+    try {
+      const saved = saveLocalLibrary(nextData);
+      dataRef.current = saved;
+      setLibraryData(saved);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, message: err instanceof Error ? err.message : 'Save failed.' };
+    }
+  }, []);
 
-  const commitToDrive = useCallback(
-    async (nextData: DriveLibraryData): Promise<ActionResult> => {
-      const token = getAccessToken();
-      if (!token) {
-        setNeedsDriveReconnect(true);
-        return { ok: false, message: 'Google Drive reconnect karo (Sign in with Google).' };
-      }
-
-      setIsSyncing(true);
-      setDriveError(null);
-      try {
-        const saved = await saveDriveLibrary(token, fileIdRef.current, nextData);
-        fileIdRef.current = saved.fileId;
-        setLibraryData(saved.data);
-        return { ok: true };
-      } catch (err) {
-        if (err instanceof DriveAuthError) {
-          clearAccessToken();
-          setNeedsDriveReconnect(true);
-          setDriveError(err.message);
-          return { ok: false, message: err.message };
-        }
-        const msg = err instanceof Error ? err.message : 'Failed to save to Google Drive.';
-        setDriveError(msg);
-        return { ok: false, message: msg };
-      } finally {
-        setIsSyncing(false);
-      }
-    },
-    [],
-  );
-
-  const cloudAlbums = useMemo(
+  const albums = useMemo(
     () => [...libraryData.albums].sort((a, b) => a.name.localeCompare(b.name)),
     [libraryData.albums],
   );
 
-  const cloudSongs = useMemo(
-    () =>
-      [...libraryData.songs].sort((a, b) =>
-        b.createdAt.localeCompare(a.createdAt),
-      ),
+  const songs = useMemo(
+    () => [...libraryData.songs].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     [libraryData.songs],
   );
 
-  const hasCloudLibrary = Boolean(user && !needsDriveReconnect && cloudAlbums.length > 0);
+  const hasCustomLibrary = Boolean(userEmail && albums.length > 0);
 
-  // Convert Drive songs into AlbumRecord[] for the Record Wall (or fallback to starter 5)
+  // Convert email's JSON songs into AlbumRecord[] (or starter 5 before user creates albums)
   const records = useMemo<AlbumRecord[]>(() => {
-    if (!hasCloudLibrary) return SHELF_RECORDS;
-    return cloudSongs.map((song, idx) => {
+    if (!hasCustomLibrary) return SHELF_RECORDS;
+    return songs.map((song, idx) => {
       const h = hashString(song.youtubeId);
       const spineHeight = 104 + (h % 14);
       const tilt = ((h % 11) - 5) * 0.12;
@@ -220,79 +154,58 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
         motifColor: hexToMotifTint(song.color),
       };
     });
-  }, [hasCloudLibrary, cloudSongs]);
+  }, [hasCustomLibrary, songs]);
 
   const categories = useMemo<string[]>(() => {
-    if (!hasCloudLibrary) return ['All', 'Lover', 'Second'];
-    return ['All', ...cloudAlbums.map((a) => a.name)];
-  }, [hasCloudLibrary, cloudAlbums]);
+    if (!hasCustomLibrary) return ['All', 'Lover', 'Second'];
+    return ['All', ...albums.map((a) => a.name)];
+  }, [hasCustomLibrary, albums]);
 
-  const likedCount = useMemo(
-    () => cloudSongs.filter((s) => s.liked).length,
-    [cloudSongs],
-  );
+  const likedCount = useMemo(() => songs.filter((s) => s.liked).length, [songs]);
 
   const openLibrary = useCallback(() => setIsLibraryOpen(true), []);
   const closeLibrary = useCallback(() => setIsLibraryOpen(false), []);
 
-  const signInWithGoogle = useCallback(async (): Promise<ActionResult> => {
-    try {
-      const { user: signedUser, accessToken } = await googleSignIn();
-      setUser(signedUser);
-      setNeedsDriveReconnect(false);
-      await fetchFromDrive(accessToken);
-      return { ok: true };
-    } catch (err) {
-      const code = (err as { code?: string })?.code ?? '';
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        return { ok: false, message: 'Sign-in cancel ho gaya.' };
-      }
-      if (code === 'auth/popup-blocked') {
-        return {
-          ok: false,
-          message: 'Browser ne login popup block kar diya. Pop-ups allow karke dobara try karo.',
-        };
-      }
-      if (code === 'auth/unauthorized-domain') {
-        const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
-        return {
-          ok: false,
-          message: `Ye domain ("${host}") Firebase Authorized Domains me add nahi hai. Firebase Console → Authentication → Settings → Authorized domains me "${host}" add karo.`,
-        };
-      }
-      const msg =
-        err instanceof Error ? err.message : 'Google sign-in nahi ho paya. Please allow pop-ups and retry.';
-      return { ok: false, message: msg };
+  const loginWithEmail = useCallback((rawEmail: string): ActionResult => {
+    const clean = normalizeEmail(rawEmail);
+    if (!clean) {
+      return { ok: false, message: 'Apna email likho.' };
     }
-  }, [fetchFromDrive]);
-
-  const retryLoadDrive = useCallback(async () => {
-    const token = getAccessToken();
-    if (!token) {
-      await signInWithGoogle();
-      return;
+    if (!isValidEmail(clean)) {
+      return { ok: false, message: 'Valid email address daalo (e.g. name@gmail.com).' };
     }
-    await fetchFromDrive(token);
-  }, [fetchFromDrive, signInWithGoogle]);
 
-  const logout = useCallback(async () => {
-    fileIdRef.current = null;
-    setLibraryData(emptyLibraryData());
-    setNeedsDriveReconnect(false);
-    setDriveError(null);
-    await logoutAuth();
+    const { data, isNew, profiles } = loadOrCreateLocalLibrary(clean);
+    setUserEmail(clean);
+    setSavedProfiles(profiles);
+    dataRef.current = data;
+    setLibraryData(data);
+
+    return {
+      ok: true,
+      message: isNew
+        ? `New JSON library created for ${clean}!`
+        : `Welcome back! Loaded JSON for ${clean}.`,
+    };
+  }, []);
+
+  const logout = useCallback(() => {
+    setSavedActiveEmail(null);
+    setUserEmail(null);
+    const empty = emptyLibraryData('');
+    dataRef.current = empty;
+    setLibraryData(empty);
   }, []);
 
   const createAlbum = useCallback(
-    async (rawName: string): Promise<ActionResult> => {
-      if (!user || needsDriveReconnect) {
-        return { ok: false, message: 'Pehle Google Drive se sign in karo.' };
-      }
+    (rawName: string): ActionResult => {
+      if (!userEmail) return { ok: false, message: 'Pehle email se login karo.' };
       const name = rawName.trim();
       if (!name) return { ok: false, message: 'Album ka naam likho.' };
       if (name.length > ALBUM_NAME_MAX) {
         return { ok: false, message: `Album naam max ${ALBUM_NAME_MAX} characters ka ho.` };
       }
+
       const current = dataRef.current;
       if (current.albums.some((a) => a.name.toLowerCase() === name.toLowerCase())) {
         return { ok: false, message: `"${name}" album pehle se bana hai.` };
@@ -309,48 +222,44 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
         updatedAt: now,
       };
 
-      const res = await commitToDrive({
+      const res = commit({
         ...current,
         albums: [...current.albums, newAlbum],
       });
       if (!res.ok) return res;
-      return { ok: true, message: `"${name}" Google Drive me save ho gaya!` };
+      return { ok: true, message: `"${name}" album created!` };
     },
-    [user, needsDriveReconnect, commitToDrive],
+    [userEmail, commit],
   );
 
   const deleteAlbum = useCallback(
-    async (albumId: string): Promise<ActionResult> => {
-      if (!user || needsDriveReconnect) {
-        return { ok: false, message: 'Pehle Google Drive se sign in karo.' };
-      }
+    (albumId: string): ActionResult => {
+      if (!userEmail) return { ok: false, message: 'Pehle email se login karo.' };
       const current = dataRef.current;
       const album = current.albums.find((a) => a.id === albumId);
       if (!album) return { ok: false, message: 'Album nahi mila.' };
 
       const liveCount = current.songs.filter((s) => s.albumId === albumId).length;
-      if (album.songCount > 0 || liveCount > 0) {
+      if (liveCount > 0) {
         return {
           ok: false,
           message: `"${album.name}" delete nahi ho sakta — isme abhi ${liveCount} song(s) hain.`,
         };
       }
 
-      const res = await commitToDrive({
+      const res = commit({
         ...current,
         albums: current.albums.filter((a) => a.id !== albumId),
       });
       if (!res.ok) return res;
       return { ok: true, message: `"${album.name}" delete ho gaya.` };
     },
-    [user, needsDriveReconnect, commitToDrive],
+    [userEmail, commit],
   );
 
   const addSong = useCallback(
-    async (input: AddSongInput): Promise<ActionResult> => {
-      if (!user || needsDriveReconnect) {
-        return { ok: false, message: 'Pehle Google Drive se sign in karo.' };
-      }
+    (input: AddSongInput): ActionResult => {
+      if (!userEmail) return { ok: false, message: 'Pehle email se login karo.' };
 
       const youtubeId = extractYoutubeId(input.youtubeUrl);
       if (!youtubeId) {
@@ -390,65 +299,56 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
         updatedAt: now,
       };
 
-      const res = await commitToDrive({
+      const res = commit({
         ...current,
         songs: [newSong, ...current.songs],
       });
       if (!res.ok) return res;
       return { ok: true, message: `"${title}" added to ${album.name}!` };
     },
-    [user, needsDriveReconnect, commitToDrive],
+    [userEmail, commit],
   );
 
   const removeSong = useCallback(
-    async (song: UserSong): Promise<ActionResult> => {
-      if (!user || needsDriveReconnect) {
-        return { ok: false, message: 'Pehle Google Drive se sign in karo.' };
-      }
+    (song: UserSong): ActionResult => {
+      if (!userEmail) return { ok: false, message: 'Pehle email se login karo.' };
       const current = dataRef.current;
-      const res = await commitToDrive({
+      const res = commit({
         ...current,
         songs: current.songs.filter((s) => s.youtubeId !== song.youtubeId),
       });
       if (!res.ok) return res;
       return { ok: true, message: `"${song.title}" removed.` };
     },
-    [user, needsDriveReconnect, commitToDrive],
+    [userEmail, commit],
   );
 
   const toggleLikeSong = useCallback(
-    async (songId: string): Promise<ActionResult> => {
-      if (!user || needsDriveReconnect) {
-        return { ok: false, message: 'Like save karne ke liye Google Drive se sign in karo.' };
-      }
+    (songId: string): ActionResult => {
+      if (!userEmail) return { ok: false, message: 'Like save karne ke liye email se login karo.' };
       const current = dataRef.current;
       const target = current.songs.find((s) => s.id === songId || s.youtubeId === songId);
       if (!target) {
-        return { ok: false, message: 'Pehle starter songs import karo ya naya song add karo.' };
+        return { ok: false, message: 'Pehle starter songs load karo ya naya song add karo.' };
       }
-
       const now = new Date().toISOString();
       const nextSongs = current.songs.map((s) =>
         s.youtubeId === target.youtubeId ? { ...s, liked: !s.liked, updatedAt: now } : s,
       );
-      return commitToDrive({ ...current, songs: nextSongs });
+      return commit({ ...current, songs: nextSongs });
     },
-    [user, needsDriveReconnect, commitToDrive],
+    [userEmail, commit],
   );
 
-  // One-click starter import saved directly into the user's Google Drive JSON
-  const importStarterLibrary = useCallback(async (): Promise<ActionResult> => {
-    if (!user || needsDriveReconnect) {
-      return { ok: false, message: 'Pehle Google Drive se sign in karo.' };
-    }
+  const importStarterLibrary = useCallback((): ActionResult => {
+    if (!userEmail) return { ok: false, message: 'Pehle email se login karo.' };
     const current = dataRef.current;
     if (current.albums.length > 0) {
-      return { ok: false, message: 'Library already initialized.' };
+      return { ok: false, message: 'Library already has albums.' };
     }
 
     const now = new Date().toISOString();
-    const albumNames = ['Lover', 'Second'];
-    const albums: StoredAlbum[] = albumNames.map((name) => ({
+    const starterAlbums: StoredAlbum[] = ['Lover', 'Second'].map((name) => ({
       id: makeAlbumId(name),
       name,
       slug: slugifyAlbumName(name),
@@ -457,13 +357,12 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       createdAt: now,
       updatedAt: now,
     }));
-
-    const albumIdByName = new Map(albums.map((a) => [a.name, a.id]));
-    const songs: StoredSong[] = SHELF_RECORDS.map((rec, i) => ({
+    const idByName = new Map(starterAlbums.map((a) => [a.name, a.id]));
+    const starterSongs: StoredSong[] = SHELF_RECORDS.map((rec, i) => ({
       id: rec.youtubeId,
       youtubeId: rec.youtubeId,
       title: rec.title,
-      albumId: albumIdByName.get(rec.category) ?? albums[0].id,
+      albumId: idByName.get(rec.category) ?? starterAlbums[0].id,
       albumName: rec.category,
       liked: false,
       color: rec.color,
@@ -472,68 +371,92 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       updatedAt: now,
     }));
 
-    const res = await commitToDrive({
+    const res = commit({
+      email: userEmail,
       version: 1,
       updatedAt: now,
-      albums,
-      songs,
+      albums: starterAlbums,
+      songs: starterSongs,
     });
     if (!res.ok) return res;
-    return { ok: true, message: 'Starter 2 albums aur 5 songs aapke Google Drive me save ho gaye!' };
-  }, [user, needsDriveReconnect, commitToDrive]);
+    return { ok: true, message: 'Starter 2 albums aur 5 songs aapke JSON me save ho gaye!' };
+  }, [userEmail, commit]);
+
+  const exportJson = useCallback((): ActionResult => {
+    if (!userEmail) return { ok: false, message: 'Pehle email se login karo.' };
+    try {
+      downloadLibraryJson(dataRef.current);
+      return { ok: true, message: 'JSON backup downloaded!' };
+    } catch {
+      return { ok: false, message: 'Export failed.' };
+    }
+  }, [userEmail]);
+
+  const importJson = useCallback(
+    (jsonText: string): ActionResult => {
+      if (!userEmail) return { ok: false, message: 'Pehle email se login karo.' };
+      try {
+        const parsed = JSON.parse(jsonText);
+        const normalized = normalizeLibraryData(parsed, userEmail);
+        const res = commit(normalized);
+        if (!res.ok) return res;
+        return {
+          ok: true,
+          message: `Imported ${normalized.albums.length} album(s) & ${normalized.songs.length} song(s)!`,
+        };
+      } catch {
+        return { ok: false, message: 'Invalid JSON file.' };
+      }
+    },
+    [userEmail, commit],
+  );
 
   const value = useMemo<LibraryContextValue>(
     () => ({
-      user,
-      authReady,
-      needsDriveReconnect,
-      libraryLoading,
-      isSyncing,
-      driveError,
-      hasCloudLibrary,
-      cloudAlbums,
-      cloudSongs,
+      userEmail,
+      savedProfiles,
+      hasCustomLibrary,
+      albums,
+      songs,
       records,
       categories,
       likedCount,
       isLibraryOpen,
       openLibrary,
       closeLibrary,
-      signInWithGoogle,
+      loginWithEmail,
       logout,
-      retryLoadDrive,
       createAlbum,
       deleteAlbum,
       addSong,
       removeSong,
       toggleLikeSong,
       importStarterLibrary,
+      exportJson,
+      importJson,
     }),
     [
-      user,
-      authReady,
-      needsDriveReconnect,
-      libraryLoading,
-      isSyncing,
-      driveError,
-      hasCloudLibrary,
-      cloudAlbums,
-      cloudSongs,
+      userEmail,
+      savedProfiles,
+      hasCustomLibrary,
+      albums,
+      songs,
       records,
       categories,
       likedCount,
       isLibraryOpen,
       openLibrary,
       closeLibrary,
-      signInWithGoogle,
+      loginWithEmail,
       logout,
-      retryLoadDrive,
       createAlbum,
       deleteAlbum,
       addSong,
       removeSong,
       toggleLikeSong,
       importStarterLibrary,
+      exportJson,
+      importJson,
     ],
   );
 

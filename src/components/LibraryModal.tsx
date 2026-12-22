@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { HardDrive, Heart, Lock, Play, Plus, RefreshCw, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { Download, FileJson, Heart, Lock, Play, Plus, Trash2, Upload, X } from 'lucide-react';
 import { useLibrary, type UserAlbum, type UserSong } from '../context/LibraryContext';
 import { ALBUM_NAME_MAX, SONG_TITLE_MAX, extractYoutubeId } from '../utils/youtube';
 import type { AlbumRecord } from '../data/records';
@@ -16,88 +16,52 @@ interface LibraryModalProps {
   onOpenAlbumWall: (albumName: string) => void;
 }
 
-function GoogleLogoSvg() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true" className="shrink-0">
-      <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
-      <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
-      <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
-      <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
-      <path fill="none" d="M0 0h48v48H0z" />
-    </svg>
-  );
-}
-
-function GoogleSignInButton({
-  label,
-  busy,
-  onClick,
-}: {
-  label: string;
-  busy: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      disabled={busy}
-      onClick={onClick}
-      className="w-full h-[42px] px-4 rounded-[4px] bg-white text-[#1f1f1f] border border-[#747775]/45 hover:bg-[#f7f8f8] hover:shadow-sm transition-all flex items-center justify-center gap-3 text-[13.5px] font-medium cursor-pointer disabled:opacity-55"
-    >
-      <GoogleLogoSvg />
-      <span>{busy ? 'Connecting…' : label}</span>
-    </button>
-  );
-}
-
 export function LibraryModal({
   nowPlayingId,
   onPlaySong,
   onOpenAlbumWall,
 }: LibraryModalProps) {
   const {
-    user,
-    authReady,
-    needsDriveReconnect,
-    libraryLoading,
-    isSyncing,
-    driveError,
-    cloudAlbums,
-    cloudSongs,
+    userEmail,
+    savedProfiles,
+    albums,
+    songs,
     records,
     likedCount,
     isLibraryOpen,
     closeLibrary,
-    signInWithGoogle,
+    loginWithEmail,
     logout,
-    retryLoadDrive,
     createAlbum,
     deleteAlbum,
     addSong,
     removeSong,
     toggleLikeSong,
     importStarterLibrary,
+    exportJson,
+    importJson,
   } = useLibrary();
 
   const [tab, setTab] = useState<DrawerTab>('add');
+  const [emailInput, setEmailInput] = useState('');
   const [albumNameInput, setAlbumNameInput] = useState('');
   const [youtubeUrl, setYoutubeUrl] = useState('');
   const [songTitle, setSongTitle] = useState('');
   const [selectedAlbumId, setSelectedAlbumId] = useState('');
   const [songFilter, setSongFilter] = useState<string>('ALL');
-  const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (cloudAlbums.length === 0) {
+    if (albums.length === 0) {
       setSelectedAlbumId('');
       return;
     }
-    if (!cloudAlbums.some((a) => a.id === selectedAlbumId)) {
-      setSelectedAlbumId(cloudAlbums[0].id);
+    if (!albums.some((a) => a.id === selectedAlbumId)) {
+      setSelectedAlbumId(albums[0].id);
     }
-  }, [cloudAlbums, selectedAlbumId]);
+  }, [albums, selectedAlbumId]);
 
   useEffect(() => {
     if (!isLibraryOpen) return;
@@ -121,46 +85,46 @@ export function LibraryModal({
 
   const duplicateSong = useMemo(() => {
     if (!parsedYoutubeId) return null;
-    return cloudSongs.find((s) => s.youtubeId === parsedYoutubeId) ?? null;
-  }, [parsedYoutubeId, cloudSongs]);
+    return songs.find((s) => s.youtubeId === parsedYoutubeId) ?? null;
+  }, [parsedYoutubeId, songs]);
 
   const visibleSongs = useMemo(() => {
-    if (songFilter === 'ALL') return cloudSongs;
-    if (songFilter === 'LIKED') return cloudSongs.filter((s) => s.liked);
-    return cloudSongs.filter((s) => s.albumId === songFilter);
-  }, [cloudSongs, songFilter]);
+    if (songFilter === 'ALL') return songs;
+    if (songFilter === 'LIKED') return songs.filter((s) => s.liked);
+    return songs.filter((s) => s.albumId === songFilter);
+  }, [songs, songFilter]);
 
   if (!isLibraryOpen) return null;
 
-  const isBusy = busy || isSyncing;
-
-  const handleSignIn = async () => {
-    setBusy(true);
-    setFeedback(null);
-    const res = await signInWithGoogle();
-    setBusy(false);
-    if (!res.ok && res.message) {
-      setFeedback({ type: 'err', text: res.message });
+  const handleEmailLogin = (e: FormEvent) => {
+    e.preventDefault();
+    const res = loginWithEmail(emailInput);
+    if (res.ok) {
+      setEmailInput('');
+      setFeedback({ type: 'ok', text: res.message ?? 'Logged in!' });
+    } else {
+      setFeedback({ type: 'err', text: res.message ?? 'Invalid email.' });
     }
   };
 
-  const handleImportStarter = async () => {
-    setBusy(true);
-    setFeedback(null);
-    const res = await importStarterLibrary();
-    setBusy(false);
+  const handleQuickProfile = (email: string) => {
+    const res = loginWithEmail(email);
+    if (res.ok) {
+      setFeedback({ type: 'ok', text: res.message ?? 'Loaded!' });
+    }
+  };
+
+  const handleImportStarter = () => {
+    const res = importStarterLibrary();
     setFeedback({
       type: res.ok ? 'ok' : 'err',
-      text: res.message ?? (res.ok ? 'Imported!' : 'Import failed.'),
+      text: res.message ?? (res.ok ? 'Loaded!' : 'Failed.'),
     });
   };
 
-  const handleCreateAlbum = async (e: FormEvent) => {
+  const handleCreateAlbum = (e: FormEvent) => {
     e.preventDefault();
-    setBusy(true);
-    setFeedback(null);
-    const res = await createAlbum(albumNameInput);
-    setBusy(false);
+    const res = createAlbum(albumNameInput);
     if (res.ok) {
       setAlbumNameInput('');
       setFeedback({ type: 'ok', text: res.message ?? 'Album created.' });
@@ -169,15 +133,13 @@ export function LibraryModal({
     }
   };
 
-  const handleConfirmDelete = async () => {
+  const handleConfirmDelete = () => {
     if (!pendingConfirm) return;
     const target = pendingConfirm;
     setPendingConfirm(null);
-    setBusy(true);
-    setFeedback(null);
 
     if (target.kind === 'album') {
-      const res = await deleteAlbum(target.album.id);
+      const res = deleteAlbum(target.album.id);
       setFeedback({
         type: res.ok ? 'ok' : 'err',
         text: res.message ?? (res.ok ? 'Album deleted.' : 'Could not delete album.'),
@@ -186,25 +148,21 @@ export function LibraryModal({
         setSongFilter('ALL');
       }
     } else {
-      const res = await removeSong(target.song);
+      const res = removeSong(target.song);
       setFeedback({
         type: res.ok ? 'ok' : 'err',
         text: res.message ?? (res.ok ? 'Song removed.' : 'Could not remove song.'),
       });
     }
-    setBusy(false);
   };
 
-  const handleAddSong = async (e: FormEvent) => {
+  const handleAddSong = (e: FormEvent) => {
     e.preventDefault();
-    setBusy(true);
-    setFeedback(null);
-    const res = await addSong({
+    const res = addSong({
       youtubeUrl,
       title: songTitle,
       albumId: selectedAlbumId,
     });
-    setBusy(false);
     if (res.ok) {
       setYoutubeUrl('');
       setSongTitle('');
@@ -214,8 +172,8 @@ export function LibraryModal({
     }
   };
 
-  const handleToggleLike = async (song: UserSong) => {
-    const res = await toggleLikeSong(song.id);
+  const handleToggleLike = (song: UserSong) => {
+    const res = toggleLikeSong(song.id);
     if (!res.ok && res.message) {
       setFeedback({ type: 'err', text: res.message });
     }
@@ -227,6 +185,31 @@ export function LibraryModal({
       onPlaySong(rec);
     }
   };
+
+  const handleExport = () => {
+    const res = exportJson();
+    if (res.message) {
+      setFeedback({ type: res.ok ? 'ok' : 'err', text: res.message });
+    }
+  };
+
+  const handleImportFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const res = importJson(text);
+      setFeedback({
+        type: res.ok ? 'ok' : 'err',
+        text: res.message ?? (res.ok ? 'Imported!' : 'Import failed.'),
+      });
+    } catch {
+      setFeedback({ type: 'err', text: 'Could not read JSON file.' });
+    }
+  };
+
+  const displayName = userEmail ? userEmail.split('@')[0] : '';
 
   return (
     <div
@@ -245,8 +228,8 @@ export function LibraryModal({
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#17181c]/14 shrink-0">
           <div>
             <p className="font-mono text-[9.5px] uppercase tracking-[0.16em] text-[#0b3fa8] flex items-center gap-1.5">
-              <HardDrive size={11} />
-              <span>GOOGLE DRIVE LIBRARY</span>
+              <FileJson size={11} />
+              <span>PERSONAL JSON LIBRARY</span>
             </p>
             <h2 className="font-hero-serif text-[23px] leading-tight mt-0.5">
               Albums &amp; Songs
@@ -262,97 +245,117 @@ export function LibraryModal({
           </button>
         </div>
 
-        {/* Auth Gate / Reconnect Gate */}
-        {!authReady ? (
-          <div className="flex-1 flex items-center justify-center p-8">
-            <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#17181c]/55">
-              Loading account…
-            </span>
-          </div>
-        ) : !user || needsDriveReconnect ? (
+        {/* Simple Email Login (No Auth Popup / No Errors) */}
+        {!userEmail ? (
           <div className="flex-1 flex flex-col justify-center px-7 py-10">
             <div className="border border-[#17181c]/16 bg-[#fbfaf7] p-6 rounded-[4px]">
               <p className="font-mono text-[9.5px] uppercase tracking-[0.15em] text-[#0b3fa8] mb-2">
-                {user ? 'RECONNECT GOOGLE DRIVE' : 'PERSONAL DRIVE STORAGE'}
+                LOGIN WITH EMAIL
               </p>
-              <h3 className="font-hero-serif text-[26px] leading-[1.12] mb-3">
-                {user
-                  ? `Welcome back, ${user.displayName?.split(' ')[0] ?? 'friend'}`
-                  : 'Save songs in your own Google Drive'}
+              <h3 className="font-hero-serif text-[26px] leading-[1.12] mb-2.5">
+                Enter your email to start
               </h3>
-              <p className="text-[13px] leading-relaxed text-[#17181c]/70 mb-5">
-                {user
-                  ? 'Page reload ke baad fresh session permission chahiye taaki aapka private library file Google Drive se load ho sake.'
-                  : 'No server database is used. Every user stores their own private albums, YouTube songs, and likes inside their own Google Drive app folder — personal Drive files are never accessed.'}
+              <p className="text-[12.5px] leading-relaxed text-[#17181c]/70 mb-5">
+                No password or login popup needed. A personal JSON file is created automatically for your email so you can make your own albums, add YouTube songs, and save likes.
               </p>
-              <GoogleSignInButton
-                label={user ? 'Reconnect Google Drive' : 'Sign in with Google'}
-                busy={busy}
-                onClick={handleSignIn}
-              />
-              {user && (
+
+              <form onSubmit={handleEmailLogin} className="space-y-3">
+                <input
+                  type="email"
+                  value={emailInput}
+                  onChange={(e) => setEmailInput(e.target.value)}
+                  placeholder="yourname@gmail.com"
+                  autoComplete="email"
+                  className="w-full px-3 py-2.5 text-[13px] bg-white border border-[#17181c]/24 rounded-[3px] focus:outline-none focus:border-[#0b3fa8]"
+                  required
+                />
                 <button
-                  type="button"
-                  onClick={logout}
-                  className="mt-3 w-full py-1.5 text-[11px] font-mono uppercase tracking-[0.1em] text-[#17181c]/55 hover:text-[#17181c] cursor-pointer bg-transparent border-0"
+                  type="submit"
+                  className="w-full py-2.5 px-4 rounded-[3px] bg-[#17181c] text-white font-mono text-[10.5px] uppercase tracking-[0.12em] hover:bg-[#0b3fa8] transition-colors cursor-pointer"
                 >
-                  Use a different account
+                  Continue
                 </button>
-              )}
-              {(feedback || driveError) && (
-                <p role="status" className="mt-3 text-[11.5px] font-medium text-[#8f241f]">
-                  {feedback?.text ?? driveError}
+              </form>
+
+              {feedback && (
+                <p
+                  role="status"
+                  className={`mt-3 text-[11.5px] font-medium ${
+                    feedback.type === 'ok' ? 'text-[#2c6e6a]' : 'text-[#8f241f]'
+                  }`}
+                >
+                  {feedback.text}
                 </p>
+              )}
+
+              {savedProfiles.length > 0 && (
+                <div className="mt-5 pt-4 border-t border-[#17181c]/12">
+                  <p className="font-mono text-[9px] uppercase tracking-[0.12em] text-[#17181c]/50 mb-2">
+                    Saved on this device
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {savedProfiles.map((email) => (
+                      <button
+                        key={email}
+                        type="button"
+                        onClick={() => handleQuickProfile(email)}
+                        className="px-2.5 py-1 bg-[#edebe6] border border-[#17181c]/16 rounded-[3px] text-[11px] font-mono text-[#17181c] hover:bg-[#17181c] hover:text-white transition-colors cursor-pointer truncate max-w-full"
+                      >
+                        {email}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               )}
             </div>
           </div>
         ) : (
           <>
-            {/* Signed-in User Bar */}
-            <div className="flex items-center justify-between gap-3 px-6 py-3 bg-[#edebe6]/80 border-b border-[#17181c]/12 shrink-0">
+            {/* Active Email Bar with Export / Import JSON */}
+            <div className="flex items-center justify-between gap-2 px-6 py-3 bg-[#edebe6]/80 border-b border-[#17181c]/12 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
-                {user.photoURL ? (
-                  <img
-                    src={user.photoURL}
-                    alt={user.displayName ?? 'User'}
-                    referrerPolicy="no-referrer"
-                    className="w-7 h-7 rounded-full object-cover shrink-0 border border-[#17181c]/15"
-                  />
-                ) : (
-                  <div className="w-7 h-7 rounded-full bg-[#17181c] text-white text-[11px] font-semibold flex items-center justify-center shrink-0">
-                    {(user.displayName || user.email || 'U')[0].toUpperCase()}
-                  </div>
-                )}
+                <div className="w-7 h-7 rounded-full bg-[#17181c] text-white text-[11px] font-semibold flex items-center justify-center shrink-0">
+                  {displayName[0]?.toUpperCase() || 'U'}
+                </div>
                 <div className="min-w-0">
-                  <div className="text-[12px] font-semibold truncate">
-                    {user.displayName ?? 'Signed in'}
-                  </div>
+                  <div className="text-[12px] font-semibold truncate">{displayName}</div>
                   <div className="font-mono text-[9px] text-[#17181c]/55 truncate">
-                    {isSyncing
-                      ? 'Saving to Google Drive…'
-                      : libraryLoading
-                      ? 'Loading from Google Drive…'
-                      : 'Stored in your Google Drive'}
+                    {userEmail} · JSON active
                   </div>
                 </div>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="application/json,.json"
+                  onChange={handleImportFile}
+                  className="hidden"
+                />
                 <button
                   type="button"
-                  aria-label="Refresh from Google Drive"
-                  title="Refresh from Google Drive"
-                  disabled={libraryLoading || isSyncing}
-                  onClick={() => void retryLoadDrive()}
-                  className="w-7 h-7 flex items-center justify-center border border-[#17181c]/20 rounded-[3px] hover:bg-[#17181c] hover:text-white transition-colors cursor-pointer disabled:opacity-40"
+                  title="Import JSON backup"
+                  aria-label="Import JSON backup"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="w-7 h-7 flex items-center justify-center border border-[#17181c]/20 rounded-[3px] hover:bg-[#17181c] hover:text-white transition-colors cursor-pointer"
                 >
-                  <RefreshCw size={11} className={libraryLoading ? 'animate-spin' : ''} />
+                  <Upload size={11} />
+                </button>
+                <button
+                  type="button"
+                  title="Download JSON backup"
+                  aria-label="Download JSON backup"
+                  onClick={handleExport}
+                  className="w-7 h-7 flex items-center justify-center border border-[#17181c]/20 rounded-[3px] hover:bg-[#17181c] hover:text-white transition-colors cursor-pointer"
+                >
+                  <Download size={11} />
                 </button>
                 <button
                   type="button"
                   onClick={logout}
                   className="font-mono text-[9.5px] uppercase tracking-[0.1em] px-2.5 py-1 border border-[#17181c]/22 rounded-[3px] hover:bg-[#17181c] hover:text-white transition-colors cursor-pointer"
                 >
-                  Logout
+                  Switch
                 </button>
               </div>
             </div>
@@ -362,8 +365,8 @@ export function LibraryModal({
               {(
                 [
                   { id: 'add', label: 'Add Song' },
-                  { id: 'albums', label: `Albums (${cloudAlbums.length})` },
-                  { id: 'songs', label: `Songs (${cloudSongs.length})` },
+                  { id: 'albums', label: `Albums (${albums.length})` },
+                  { id: 'songs', label: `Songs (${songs.length})` },
                 ] as Array<{ id: DrawerTab; label: string }>
               ).map((item) => {
                 const active = tab === item.id;
@@ -385,37 +388,36 @@ export function LibraryModal({
             </div>
 
             {/* Feedback Banner */}
-            {(feedback || driveError) && (
+            {feedback && (
               <div
                 role="status"
                 className={`mx-6 mt-3 px-3 py-2 rounded-[3px] text-[11.5px] border shrink-0 ${
-                  feedback?.type === 'ok'
+                  feedback.type === 'ok'
                     ? 'bg-[#e6f0eb] border-[#2c6e6a]/30 text-[#1d4e4b]'
                     : 'bg-[#f8e7e5] border-[#8f241f]/30 text-[#7c1d19]'
                 }`}
               >
-                {feedback?.text ?? driveError}
+                {feedback.text}
               </div>
             )}
 
             {/* Body */}
             <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
-              {/* Starter Import Banner if brand-new Google Drive library */}
-              {!libraryLoading && cloudAlbums.length === 0 && (
+              {/* Starter Import Banner if brand-new email JSON */}
+              {albums.length === 0 && (
                 <div className="border border-[#0b3fa8]/25 bg-[#edf1f9] p-4 rounded-[4px]">
                   <p className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-[#0b3fa8] mb-1">
                     Quick Start
                   </p>
                   <p className="text-[12px] text-[#17181c]/75 mb-3">
-                    Save the 2 starter albums (<strong>Lover</strong> &amp; <strong>Second</strong>) and 5 YouTube songs to your Google Drive, or create your own album below.
+                    Your JSON file is ready! Load the 2 starter albums (<strong>Lover</strong> &amp; <strong>Second</strong>) with 5 songs, or create your own album first.
                   </p>
                   <button
                     type="button"
-                    disabled={isBusy}
                     onClick={handleImportStarter}
-                    className="px-3 py-1.5 bg-[#0b3fa8] text-white font-mono text-[9.5px] uppercase tracking-[0.1em] rounded-[3px] hover:opacity-90 transition-opacity cursor-pointer disabled:opacity-50"
+                    className="px-3 py-1.5 bg-[#0b3fa8] text-white font-mono text-[9.5px] uppercase tracking-[0.1em] rounded-[3px] hover:opacity-90 transition-opacity cursor-pointer"
                   >
-                    {isBusy ? 'Saving…' : 'Save 5 Starter Songs to Drive'}
+                    Load 5 Starter Songs
                   </button>
                 </div>
               )}
@@ -492,7 +494,7 @@ export function LibraryModal({
                         + Create Album
                       </button>
                     </div>
-                    {cloudAlbums.length === 0 ? (
+                    {albums.length === 0 ? (
                       <p className="text-[11.5px] text-[#17181c]/60 py-2">
                         Pehle <strong>Albums</strong> tab me jaakar ek album banao.
                       </p>
@@ -502,7 +504,7 @@ export function LibraryModal({
                         onChange={(e) => setSelectedAlbumId(e.target.value)}
                         className="w-full px-3 py-2 text-[12.5px] bg-[#fbfaf7] border border-[#17181c]/22 rounded-[3px] focus:outline-none focus:border-[#0b3fa8]"
                       >
-                        {cloudAlbums.map((album) => (
+                        {albums.map((album) => (
                           <option key={album.id} value={album.id}>
                             {album.name} ({album.songCount})
                           </option>
@@ -514,7 +516,6 @@ export function LibraryModal({
                   <button
                     type="submit"
                     disabled={
-                      isBusy ||
                       !parsedYoutubeId ||
                       Boolean(duplicateSong) ||
                       !songTitle.trim() ||
@@ -523,7 +524,7 @@ export function LibraryModal({
                     className="w-full py-2.5 px-4 flex items-center justify-center gap-2 rounded-[3px] bg-[#17181c] text-white font-mono text-[10px] uppercase tracking-[0.12em] hover:bg-[#0b3fa8] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     <Plus size={13} />
-                    {isBusy ? 'Saving to Drive…' : 'Add Song to Album'}
+                    Add Song to Album
                   </button>
                 </form>
               )}
@@ -543,7 +544,7 @@ export function LibraryModal({
                     />
                     <button
                       type="submit"
-                      disabled={isBusy || !albumNameInput.trim()}
+                      disabled={!albumNameInput.trim()}
                       className="px-4 py-2 bg-[#17181c] text-white font-mono text-[9.5px] uppercase tracking-[0.1em] rounded-[3px] hover:bg-[#0b3fa8] transition-colors cursor-pointer disabled:opacity-40 shrink-0"
                     >
                       Create
@@ -551,13 +552,13 @@ export function LibraryModal({
                   </form>
 
                   <div className="space-y-2">
-                    {cloudAlbums.length === 0 ? (
+                    {albums.length === 0 ? (
                       <p className="text-[12px] text-[#17181c]/55 py-4 text-center">
                         Abhi koi album nahi hai. Upar naya album create karo.
                       </p>
                     ) : (
-                      cloudAlbums.map((album) => {
-                        const liveCount = cloudSongs.filter((s) => s.albumId === album.id).length;
+                      albums.map((album) => {
+                        const liveCount = songs.filter((s) => s.albumId === album.id).length;
                         const canDelete = liveCount === 0;
                         return (
                           <div
@@ -593,7 +594,7 @@ export function LibraryModal({
                               </button>
                               <button
                                 type="button"
-                                disabled={!canDelete || isBusy}
+                                disabled={!canDelete}
                                 title={
                                   canDelete
                                     ? `Delete "${album.name}"`
@@ -619,7 +620,7 @@ export function LibraryModal({
                       })
                     )}
                   </div>
-                  {cloudAlbums.some((a) => a.songCount > 0) && (
+                  {albums.some((a) => a.songCount > 0) && (
                     <p className="font-mono text-[9px] uppercase tracking-[0.08em] text-[#17181c]/50">
                       Lock icon = album khali hone par hi delete hoga.
                     </p>
@@ -630,7 +631,6 @@ export function LibraryModal({
               {/* TAB 3: SONGS */}
               {tab === 'songs' && (
                 <div className="space-y-4">
-                  {/* Filter strip */}
                   <div className="flex flex-wrap gap-1.5">
                     <button
                       type="button"
@@ -641,7 +641,7 @@ export function LibraryModal({
                           : 'bg-transparent text-[#17181c]/70 border-[#17181c]/20 hover:text-[#17181c]'
                       }`}
                     >
-                      All ({cloudSongs.length})
+                      All ({songs.length})
                     </button>
                     <button
                       type="button"
@@ -654,7 +654,7 @@ export function LibraryModal({
                     >
                       Liked ({likedCount})
                     </button>
-                    {cloudAlbums.map((a) => (
+                    {albums.map((a) => (
                       <button
                         key={a.id}
                         type="button"
@@ -670,7 +670,6 @@ export function LibraryModal({
                     ))}
                   </div>
 
-                  {/* Song List */}
                   <div className="space-y-2">
                     {visibleSongs.length === 0 ? (
                       <p className="text-[12px] text-[#17181c]/55 py-6 text-center">
@@ -713,7 +712,6 @@ export function LibraryModal({
 
                             <button
                               type="button"
-                              disabled={isBusy}
                               aria-label={song.liked ? `Unlike ${song.title}` : `Like ${song.title}`}
                               onClick={() => handleToggleLike(song)}
                               className={`w-7 h-7 flex items-center justify-center rounded-[3px] transition-colors cursor-pointer shrink-0 ${
@@ -727,7 +725,6 @@ export function LibraryModal({
 
                             <button
                               type="button"
-                              disabled={isBusy}
                               aria-label={`Remove ${song.title}`}
                               onClick={() => setPendingConfirm({ kind: 'song', song })}
                               className="w-7 h-7 flex items-center justify-center rounded-[3px] text-[#17181c]/45 hover:text-[#8f241f] hover:bg-[#8f241f]/10 transition-colors cursor-pointer shrink-0"
@@ -745,7 +742,7 @@ export function LibraryModal({
           </>
         )}
 
-        {/* Explicit Confirmation Dialog for Destructive Google Drive Actions */}
+        {/* Confirmation Dialog */}
         {pendingConfirm && (
           <div
             className="absolute inset-0 z-30 flex items-center justify-center bg-[#141414]/45 p-6"
@@ -768,8 +765,8 @@ export function LibraryModal({
               </h3>
               <p className="text-[12px] leading-relaxed text-[#17181c]/70 mb-5">
                 {pendingConfirm.kind === 'album'
-                  ? 'This empty album will be removed from your Google Drive library file.'
-                  : `This song will be removed from "${pendingConfirm.song.albumName}" in your Google Drive library file.`}
+                  ? 'This empty album will be removed from your JSON library.'
+                  : `This song will be removed from "${pendingConfirm.song.albumName}".`}
               </p>
               <div className="flex items-center justify-end gap-2">
                 <button
@@ -781,7 +778,7 @@ export function LibraryModal({
                 </button>
                 <button
                   type="button"
-                  onClick={() => void handleConfirmDelete()}
+                  onClick={handleConfirmDelete}
                   className="px-3.5 py-1.5 bg-[#8f241f] text-white rounded-[3px] font-mono text-[9.5px] uppercase tracking-[0.1em] hover:opacity-90 transition-opacity cursor-pointer"
                 >
                   Delete
