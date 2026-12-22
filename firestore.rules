@@ -1,0 +1,169 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Default-deny global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidYoutubeId(id) {
+      return id is string && id.size() == 11 && id.matches('^[a-zA-Z0-9_\\-]{11}$');
+    }
+
+    function isValidHexColor(c) {
+      return c is string && c.size() == 7 && c.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    function isValidSlug(s) {
+      return s is string && s.size() >= 1 && s.size() <= 48 && s.matches('^[a-z0-9_\\-]+$');
+    }
+
+    // --- Validation Blueprints (synced with firebase-blueprint.json) ---
+    function isValidAlbum(data, userId) {
+      return data.keys().hasAll(['ownerId', 'name', 'slug', 'songCount', 'color', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'slug', 'songCount', 'color', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == userId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 40
+        && isValidSlug(data.slug)
+        && data.songCount is int && data.songCount >= 0 && data.songCount <= 5000
+        && isValidHexColor(data.color)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSong(data, userId, songId) {
+      return data.keys().hasAll(['ownerId', 'youtubeId', 'title', 'albumId', 'albumName', 'liked', 'color', 'motif', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'youtubeId', 'title', 'albumId', 'albumName', 'liked', 'color', 'motif', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == userId
+        && isValidYoutubeId(data.youtubeId) && data.youtubeId == songId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && isValidId(data.albumId)
+        && data.albumName is string && data.albumName.size() >= 1 && data.albumName.size() <= 40
+        && data.liked is bool
+        && isValidHexColor(data.color)
+        && data.motif is string && data.motif in ['rings', 'stripes', 'sun', 'dots', 'wave']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function albumPath(userId, albumId) {
+      return /databases/$(database)/documents/users/$(userId)/albums/$(albumId);
+    }
+
+    // --- User Albums Collection ---
+    match /users/{userId}/albums/{albumId} {
+      allow get: if isValidId(userId) && isValidId(albumId) && isOwner(userId);
+      allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(albumId)
+        && isValidAlbum(incoming(), userId)
+        && incoming().songCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(albumId)
+        && isValidAlbum(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().slug == existing().slug
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Rename album
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt'])
+          ||
+          // Action: Atomic songCount sync (+1 or -1 when song is added/removed)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['songCount', 'updatedAt'])
+            && (
+              incoming().songCount == existing().songCount + 1
+              || incoming().songCount == existing().songCount - 1
+            )
+            && incoming().songCount >= 0
+          )
+        );
+
+      // Strictly lock album deletion unless it has ZERO songs
+      allow delete: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(albumId)
+        && existing().ownerId == request.auth.uid
+        && existing().songCount == 0;
+    }
+
+    // --- User Songs Collection (doc ID == youtubeId prevents duplicate links) ---
+    match /users/{userId}/songs/{songId} {
+      allow get: if isValidId(userId) && isValidId(songId) && isOwner(userId);
+      allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidYoutubeId(songId)
+        && isValidSong(incoming(), userId, songId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        // Referential integrity: parent album must exist and belong to owner
+        && exists(albumPath(userId, incoming().albumId))
+        && get(albumPath(userId, incoming().albumId)).data.ownerId == userId
+        // Atomicity guarantee: parent album songCount must increment by 1 in same commit
+        && getAfter(albumPath(userId, incoming().albumId)).data.songCount
+          == get(albumPath(userId, incoming().albumId)).data.songCount + 1;
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidYoutubeId(songId)
+        && isValidSong(incoming(), userId, songId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().youtubeId == existing().youtubeId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Toggle liked state
+          incoming().diff(existing()).affectedKeys().hasOnly(['liked', 'updatedAt'])
+          ||
+          // Action: Edit song title
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedAt'])
+        );
+
+      allow delete: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidYoutubeId(songId)
+        && existing().ownerId == request.auth.uid
+        // Atomicity guarantee: parent album songCount must decrement by 1 in same commit
+        && getAfter(albumPath(userId, existing().albumId)).data.songCount
+          == get(albumPath(userId, existing().albumId)).data.songCount - 1;
+    }
+  }
+}

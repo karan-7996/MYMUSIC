@@ -1,0 +1,6 @@
+{
+  "name": "Record Wall",
+  "description": "Interactive living-room wall with a pull-out vinyl shelf and synthesized Web Audio turntable playback.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

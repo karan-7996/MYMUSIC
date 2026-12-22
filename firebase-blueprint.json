@@ -1,0 +1,141 @@
+{
+  "entities": {
+    "Album": {
+      "title": "Album",
+      "description": "A user-owned album/category shelf that groups YouTube songs. An album can only be deleted when songCount is 0.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who owns this album.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display title of the album (supports English, Hindi/Devanagari, etc.).",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "slug": {
+          "type": "string",
+          "description": "URL-safe normalized identifier for the album.",
+          "minLength": 1,
+          "maxLength": 48,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "songCount": {
+          "type": "integer",
+          "description": "Atomically synced number of songs currently inside this album. Must be 0 to delete the album."
+        },
+        "color": {
+          "type": "string",
+          "description": "Hex color swatch for the album spine and sleeve accent.",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the album was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the album was last updated."
+        }
+      },
+      "required": ["ownerId", "name", "slug", "songCount", "color", "createdAt", "updatedAt"]
+    },
+    "Song": {
+      "title": "Song",
+      "description": "A user-owned YouTube track belonging to an Album. Document ID equals youtubeId to guarantee no duplicate links per user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who owns this song.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "youtubeId": {
+          "type": "string",
+          "description": "Normalized 11-character YouTube video ID. Must match the document ID.",
+          "minLength": 11,
+          "maxLength": 11,
+          "pattern": "^[a-zA-Z0-9_\\-]{11}$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Song title shown on the sleeve, shelf, and player bar.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "albumId": {
+          "type": "string",
+          "description": "Document ID of the parent Album under the same user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "albumName": {
+          "type": "string",
+          "description": "Display name snapshot of the parent Album.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "liked": {
+          "type": "boolean",
+          "description": "Whether the user has liked/favorited this song."
+        },
+        "color": {
+          "type": "string",
+          "description": "Fallback sleeve hex color.",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "motif": {
+          "type": "string",
+          "description": "Geometric fallback motif for the record sleeve.",
+          "enum": ["rings", "stripes", "sun", "dots", "wave"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the song was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the song was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "youtubeId",
+        "title",
+        "albumId",
+        "albumName",
+        "liked",
+        "color",
+        "motif",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/albums/{albumId}": {
+      "schema": { "$ref": "Album" },
+      "description": "Private collection of user-created music albums."
+    },
+    "/users/{userId}/songs/{songId}": {
+      "schema": { "$ref": "Song" },
+      "description": "Private collection of user-saved YouTube songs, keyed by youtubeId to prevent duplicate links."
+    }
+  }
+}
